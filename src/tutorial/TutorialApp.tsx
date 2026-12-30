@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { STEPS } from './steps'
 import './tutorial.css'
 
-const INTERACTIVE_IDS = new Set(['step-3', 'step-4', 'step-5', 'step-6', 'step-7', 'step-8'])
+const INTERACTIVE_IDS = new Set(['step-4', 'step-5', 'step-6', 'step-7', 'step-8'])
 
 function parseHash(): number {
   const m = window.location.hash.match(/^#step-(\d+)$/)

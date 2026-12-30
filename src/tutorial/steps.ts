@@ -2,379 +2,342 @@
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
 export const STEPS = [
-      {
-        id: 'step-1',
-        title: '先定技术路线：这个系统由哪几层组成？',
-        description: `<h1>1. 技术路线</h1>
-<p><strong>约束：</strong>16GB 内存 / CPU；无真实订单；需可复现评测。</p>
+  {
+    id: 'step-1',
+    title: '只做决策层：多轮状态追踪 + 转人工',
+    description: `<h1>1. 课题定位</h1>
+<p><strong>为什么不做“大而全”：</strong></p>
 <ul>
-<li><strong>模型：</strong>Qwen2.5-3B-Instruct；llama.cpp + GGUF Q4_K_M；7B 仅在 8GB+ 显存上作为上限对照。</li>
-<li><strong>检索：</strong>条款级 chunk + metadata；BM25 + FAISS hybrid；bge-reranker-base 重排。</li>
-<li><strong>对话：</strong>单次 LLM 结构化输出 intent / sentiment / slots；状态 JSON；query rewrite。</li>
-<li><strong>工具：</strong>order_lookup 只读 mock API；证据不足 → 澄清 / 拒答；规则触发 handoff。</li>
-<li><strong>服务：</strong>FastAPI + SQLite；SSE / WebSocket；日志记录状态、检索、时延、内存。</li>
+<li><strong>无真实用户 / 企业售后数据</strong> → 没有可靠 ground truth；更大模型只是更流畅地拟合模拟数据。</li>
+<li><strong>无真实业务结果</strong> → 无法验证回答质量、转人工时机；SUS / 任务完成率也只是同学自测。</li>
+<li><strong>算力不是瓶颈</strong>：租 GPU 解决不了标注、评测和数据分布问题。</li>
+<li><strong>3B 做全链路会误差复合</strong>：意图 + 情感 + RAG + 回答 + 拒答 + 转人工，任何一环错都会往下传。</li>
 </ul>
-<p><strong>验收：</strong>intent macro-F1 ≥ 0.80；answer acc ≥ 80%；Recall@5 ≥ 0.85；多轮一致性 ≥ 85%；4-bit 相对 FP16 掉点 ≤ 5pp；SUS ≥ 70；任务完成率 ≥ 80%。</p>
-<p><strong>取舍：</strong>不做 multi-agent、full fine-tune、真实用户数据；先闭环，distill/prune 只做扩展对照。</p>`,
-        code: `{
-  "deploy": "本地/边缘设备",
-  "model": "Qwen2.5-3B-Instruct",
-  "runtime": "llama.cpp + GGUF Q4_K_M",
-  "retrieval": "BM25 + FAISS + rerank",
-  "dialogue": "状态机 + LLM 结构化输出",
-  "tools": ["order_lookup"],
-  "handoff": true
+<p><strong>不做：</strong>全自动客服、长回复生成、多 Agent、复杂工具链。</p>
+<p><strong>只做：</strong>给定对话 + 当前状态，输出 <code>state_delta</code> + <code>next_action</code> + <code>confidence</code>。</p>
+<ul>
+<li><code>next_action</code>：answer / clarify / refuse / handoff。</li>
+<li>代码负责检索、订单接口、发送权限、转人工；模型不直接执行动作。</li>
+<li>3B 只是可选组件；小模型 / 规则 / Jev-like 决策器都可以替换它。</li>
+</ul>
+<p><strong>为什么值得做：</strong>客服失败主要不是“回答不好”，而是状态丢失、错误承诺、转人工太早/太晚。</p>
+<p><strong>指标：</strong>slot F1、correction success、handoff P/R/F1、turn error、ECE/Brier、task success、p95 latency。</p>`,
+    code: `{
+  "task": "dialogue_decision",
+  "input": ["dialogue", "state", "policy"],
+  "output": ["state_delta", "next_action", "confidence"],
+  "actions": ["answer", "clarify", "refuse", "handoff"],
+  "not_in_scope": ["long free-form answer", "autonomous tool chain", "order mutation"]
 }`,
-        render(d) {
-          return `
-            <h1>推荐技术路线</h1>
-            <dl class="pv-kv">
-              <dt>部署</dt><dd>${esc(d.deploy)}</dd>
-              <dt>模型</dt><dd>${esc(d.model)}</dd>
-              <dt>推理</dt><dd>${esc(d.runtime)}</dd>
-              <dt>检索</dt><dd>${esc(d.retrieval)}</dd>
-              <dt>对话</dt><dd>${esc(d.dialogue)}</dd>
-              <dt>工具</dt><dd>${(d.tools || []).map((x) => `<span class="pv-chip blue">${esc(x)}</span>`).join('')}</dd>
-            </dl>
-            <div class="pv-code">REST / SSE / WebSocket
-        │
-        ▼
-     FastAPI 编排层
-  ├─ 意图 / 情感 / 状态
-  ├─ 查询改写
-  ├─ RAG 检索 + 重排
-  ├─ 订单只读接口
-  ├─ 回答生成 + 依据校验
-  └─ 拒答 / 转人工
-        │
-        ▼
-  llama.cpp + 知识库 + SQLite</div>
-            <div class="pv-note">先定这条主线，再逐层填技术。不要一开始就堆多 Agent、微调、向量数据库集群。</div>
-          `;
-        },
-      },
-      {
-        id: 'step-2',
-        title: '数据与知识库：没有评测集，后面都测不了',
-        description: `<h1>2. 数据与评测集</h1>
+    render(d) {
+      return `<h1>决策层边界</h1>
+        <dl class="pv-kv">
+          <dt>input</dt><dd>${(d.input || []).map((x) => `<span class="pv-chip">${esc(x)}</span>`).join('')}</dd>
+          <dt>output</dt><dd>${(d.output || []).map((x) => `<span class="pv-chip blue">${esc(x)}</span>`).join('')}</dd>
+          <dt>actions</dt><dd>${(d.actions || []).map((x) => `<span class="pv-chip green">${esc(x)}</span>`).join('')}</dd>
+        </dl>
+        <div class="pv-note">模型只做小决策；动作由后端代码执行。</div>`;
+    },
+  },
+  {
+    id: 'step-2',
+    title: '输出 schema：typed decision，不是自由文本',
+    description: `<h1>2. 输出 schema</h1>
+<p>模型不返回一段话，返回固定字段。建议用 JSON Schema / constrained decoding 约束。</p>
 <ul>
-<li><strong>语料：</strong>公开商品说明 / 售后规则 / FAQ + 模拟工单与多轮对话；订单数据全部 mock。</li>
-<li><strong>知识库：</strong>≥200 条条款，按 <code>product_category / business_type / effective_date</code> 切分，保留 <code>source / version</code>。</li>
-<li><strong>标注：</strong>≥8 意图、4 情绪（neutral / satisfied / anxious / angry）、150 段多轮、500 轮测试；字段含 intent、gold clauses、reference answer、expected action。</li>
-<li><strong>划分：</strong>按 session split，防止 paraphrase leakage；双人标注，报告 Cohen's κ。</li>
+<li><code>state_delta</code>：只返回本轮新增或修改的槽位，不重复整个 state。</li>
+<li><code>next_action</code>：单标签分类；不要把“回答 + 追问 + 转人工”混在一个字符串里。</li>
+<li><code>confidence</code>：要校准；后续用 ECE / Brier 评估。</li>
+<li>解析失败 / 字段缺失 / 非法动作 → 直接降级到 <code>clarify</code> 或 <code>handoff</code>。</li>
 </ul>
-<p><strong>指标：</strong>数据规模、类别分布、标注一致性；测试集固定版本，实验期间不改。</p>
-<p><strong>风险：</strong>条款无编号 / 版本会导致 citation 与 abstention 不可复现；合成数据需人工抽检。</p>`,
-        code: `{
-  "kb_clauses": 200,
-  "intent_classes": 8,
-  "sentiment_classes": 4,
-  "dialogues": 150,
-  "test_turns": 500,
-  "chunk": "按条款切分",
-  "metadata": ["product_category", "business_type", "effective_date", "source", "version"]
+<p><strong>建议槽位：</strong><code>product / order_id / issue / reason / delivery_status / sentiment / pending / verified_facts</code>。</p>`,
+    code: `{
+  "dialogue": ["我买的空调昨天送到，外包装破了，能退吗？", "那运费谁出？"],
+  "state": {
+    "product": "空调",
+    "issue": "return_exchange",
+    "reason": "运输破损",
+    "pending": "运费"
+  },
+  "output_schema": {
+    "state_delta": { "reason": "string", "pending": "string" },
+    "next_action": "answer | clarify | refuse | handoff",
+    "confidence": "float"
+  }
 }`,
-        render(d) {
-          const ok = (Number(d.kb_clauses) >= 200) && (Number(d.dialogues) >= 150) && (Number(d.test_turns) >= 500);
-          return `
-            <h1>数据规模检查</h1>
-            <dl class="pv-kv">
-              <dt>知识库条款</dt><dd>${esc(d.kb_clauses)} 条</dd>
-              <dt>意图类别</dt><dd>${esc(d.intent_classes)} 类</dd>
-              <dt>情感类别</dt><dd>${esc(d.sentiment_classes)} 类</dd>
-              <dt>多轮对话</dt><dd>${esc(d.dialogues)} 段</dd>
-              <dt>测试轮次</dt><dd>${esc(d.test_turns)} 轮</dd>
-              <dt>切分方式</dt><dd>${esc(d.chunk)}</dd>
-              <dt>条款元数据</dt><dd>${(d.metadata || []).map((x) => `<span class="pv-chip">${esc(x)}</span>`).join('')}</dd>
-            </dl>
-            <p><span class="pv-chip ${ok ? 'green' : 'amber'}">${ok ? '规模达到最小可用要求' : '规模偏小，建议补数据'}</span></p>
-            <div class="pv-note">评测集不是为了“跑个分”，而是为了回答：改了什么技术，效果到底变好还是变坏。</div>
-          `;
-        },
-      },
-      {
-        id: 'step-3',
-        title: '多轮意图识别：用户说“那运费呢”怎么办？',
-        description: `<h1>3. 多轮意图与状态</h1>
-<p><strong>问题：</strong>省略主语、指代“那”、中途改需求；单句分类会 drift。</p>
+    render(d) {
+      return `<h1>Schema</h1>
+        <p>${(d.dialogue || []).map((x) => `<span class="pv-chip">${esc(x)}</span>`).join('')}</p>
+        <div class="pv-code">state_delta = 只在本轮变化的槽位
+next_action = 单标签
+confidence = 校准后的概率</div>
+        <div class="pv-note">不要让模型输出“我觉得应该转人工，但是……”这种自由文本。</div>`;
+    },
+  },
+  {
+    id: 'step-3',
+    title: '数据与标注：按决策事件标注',
+    description: `<h1>3. 数据与标注</h1>
 <ul>
-<li><strong>State schema：</strong>product / order_id / issue / reason / delivery_status / sentiment / verified_facts / pending。</li>
-<li>一次 LLM 调用输出 JSON：intent、sentiment、slots、need_clarify、need_handoff；不做多模型串行。</li>
-<li>用户更正 overwrite 旧值；多商品订单歧义先 clarify；window = 4 turns。</li>
-<li>Query rewrite：当前句 + state + 最近 4 轮 → 完整检索 query。</li>
+<li><strong>数据：</strong>公开售后规则 + 模拟多轮对话；每轮标注 <code>state_delta</code>、gold slots、<code>next_action</code>、是否应转人工及合适轮次。</li>
+<li><strong>覆盖：</strong>省略主语、指代“那”、用户更正、多商品歧义、重复失败、愤怒、明确要人工。</li>
+<li><strong>划分：</strong>按 session split；同一模板的 paraphrase 不跨 train/test。</li>
+<li><strong>一致性：</strong>双人标注，报告 Cohen's κ；测试集固定版本。</li>
 </ul>
-<p><strong>指标：</strong>单句 vs +history+state；intent macro-F1、slot accuracy、correction success、多轮一致性。</p>
-<p><strong>风险：</strong>全量 history 拼 prompt 会拉长上下文并引入噪声；状态只保留 confirmed facts。</p>`,
-        code: `{
+<p><strong>最低规模：</strong>150 段多轮、500 轮决策；handoff 正例要单独统计，注意类别不平衡。</p>
+<p><strong>指标：</strong>slot F1、correction success、handoff P/R/F1、turn error、ECE/Brier。</p>`,
+    code: `{
+  "sessions": 150,
+  "turns": 500,
+  "labels": ["state_delta", "next_action", "handoff_turn"],
+  "positive_rate": 0.18,
+  "split": "session-level",
+  "annotators": 2,
+  "agreement": "Cohen's kappa"
+}`,
+    render(d) {
+      return `<h1>数据规模</h1>
+        <dl class="pv-kv">
+          <dt>sessions</dt><dd>${esc(d.sessions)}</dd>
+          <dt>turns</dt><dd>${esc(d.turns)}</dd>
+          <dt>labels</dt><dd>${(d.labels || []).map((x) => `<span class="pv-chip">${esc(x)}</span>`).join('')}</dd>
+          <dt>handoff rate</dt><dd>${esc(d.positive_rate)}</dd>
+          <dt>split</dt><dd>${esc(d.split)}</dd>
+        </dl>
+        <div class="pv-note">handoff 是少数类，别只报 accuracy。</div>`;
+    },
+  },
+  {
+    id: 'step-4',
+    title: '状态追踪：只更新 delta，用户更正覆盖旧值',
+    description: `<h1>4. 多轮状态追踪</h1>
+<p><strong>问题：</strong>“那运费谁出？”脱离上文无法解析；“不是空调，是冰箱”要覆盖旧值。</p>
+<ul>
+<li>输入：当前句 + 最近 4 轮 + 当前 state；输出只含变化的 <code>state_delta</code>。</li>
+<li>用户更正：<code>on_correction = overwrite</code>；保留 <code>verified_facts</code> 与 <code>pending</code>。</li>
+<li>多商品 / 多订单歧义：<code>next_action = clarify</code>，不要猜。</li>
+<li>状态只保留 confirmed facts；不要把全量 history 拼进 prompt。</li>
+</ul>
+<p><strong>指标：</strong>slot F1、correction success、clarification accuracy、多轮一致性。</p>`,
+    code: `{
+  "use_history": true,
   "use_state": true,
   "window_turns": 4,
-  "intent": "return_exchange",
   "state": {
     "product": "KFR-35GW 空调",
+    "issue": "return_exchange",
     "reason": "运输破损",
-    "pending_topic": "运费"
+    "pending": "运费",
+    "sentiment": "anxious"
   },
+  "user_text": "那运费谁出？",
   "on_correction": "overwrite"
 }`,
-        render(d) {
-          const useState = d.use_state !== false;
-          return `
-            <h1>多轮意图识别</h1>
-            <p><span class="pv-chip ${useState ? 'green' : 'red'}">${useState ? '启用对话状态' : '未启用对话状态'}</span></p>
-            <div class="pv-code">用户第二轮：“那运费谁出？”
-
-${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状态\n→ 意图：return_exchange / 运费咨询\n→ 系统知道“那”= 退货运费' : '只拿当前问句\n→ 意图：unknown\n→ 系统不知道“那”指什么\n→ 只能反问用户'}</div>
-            <dl class="pv-kv">
-              <dt>当前意图</dt><dd>${esc(d.intent)}</dd>
-              <dt>状态</dt><dd>${esc(d.state?.product)} · ${esc(d.state?.reason)}</dd>
-              <dt>用户更正</dt><dd>${d.on_correction === 'overwrite' ? '覆盖旧值（推荐）' : '追加（会造成冲突）'}</dd>
-            </dl>
-            <div class="pv-note">把 use_state 改成 false 试试：预览会变成“系统接不住‘那’”。</div>
-          `;
-        },
-      },
-      {
-        id: 'step-4',
-        title: '回答准确性：RAG、引用和拒答',
-        description: `<h1>4. RAG / Citation / Abstention</h1>
+    render(d) {
+      const useState = d.use_state !== false;
+      const useHistory = d.use_history !== false;
+      const resolved = useState && useHistory;
+      return `<h1>状态追踪</h1>
+        <p><span class="pv-chip ${useState ? 'green' : 'red'}">state ${useState ? 'on' : 'off'}</span>
+        <span class="pv-chip ${useHistory ? 'green' : 'red'}">history ${useHistory ? 'on' : 'off'}</span></p>
+        <div class="pv-code">${resolved
+          ? '“那” → pending = 运费\nproduct = 空调 / reason = 运输破损\n→ next_action = answer'
+          : '缺少 history 或 state\n→ “那”无法绑定\n→ 只能 clarify 或 handoff'}</div>
+        <dl class="pv-kv">
+          <dt>user_text</dt><dd>${esc(d.user_text)}</dd>
+          <dt>product</dt><dd>${esc(d.state?.product)}</dd>
+          <dt>pending</dt><dd>${esc(d.state?.pending)}</dd>
+          <dt>correction</dt><dd>${esc(d.on_correction)}</dd>
+        </dl>
+        <div class="pv-note">改 use_state / use_history 看解析是否失败；改 product 看状态如何更新。</div>`;
+    },
+  },
+  {
+    id: 'step-5',
+    title: '转人工决策：阈值 + 规则 + 轮次偏差',
+    description: `<h1>5. 转人工决策</h1>
+<p><strong>目标：</strong>每一轮输出 <code>P(handoff)</code> 与 <code>next_action</code>；不要只在最后猜一次。</p>
 <ul>
-<li>条款级 chunk；metadata filter（category / type / effective_date）；BM25 + vector hybrid；bge-reranker top 3–5。</li>
-<li>Answer 强制引用 clause id；金额、时限、条件逐项对齐原文。</li>
-<li>score &lt; τ、clause conflict、out-of-scope → clarify / abstain / handoff。</li>
+<li>融合：模型概率 + 规则（明确要求 / 连续失败 ≥2 / 置信度 &lt;0.5 / anger / high-risk）。</li>
+<li>阈值 τ 在 dev set 上选；测试集只看一次。</li>
+<li>评价用 P/R/F1 + 轮次误差；可参考 GT-T（tolerance 内提前转接可接受）。</li>
+<li>提前转接 vs 延迟转接要分开统计；延迟通常更贵。</li>
 </ul>
-<p><strong>指标：</strong>RAG on/off；Recall@5、MRR、citation consistency、unfounded answer rate、abstention appropriateness。</p>
-<p><strong>风险：</strong>只评 answer accuracy 无法定位是 retrieval miss 还是 generation misread；错误案例要分因。</p>`,
-        code: `{
-  "retrieval": "hybrid",
-  "top_k": 3,
-  "rerank": true,
-  "threshold": 0.55,
-  "citation_required": true
+<p><strong>指标：</strong>handoff P/R/F1、mean turn error、early/late rate、calibration。</p>`,
+    code: `{
+  "handoff_prob": 0.71,
+  "threshold": 0.60,
+  "rules": {
+    "explicit_request": false,
+    "low_confidence": true,
+    "repeated_failures": 1,
+    "anger": false,
+    "high_risk": false
+  },
+  "current_turn": 2,
+  "gold_handoff_turn": 3
 }`,
-        render(d) {
-          const k = Math.max(1, Math.min(5, Number(d.top_k) || 3));
-          const threshold = Number(d.threshold) || 0.55;
-          const risk = threshold > 0.75 ? '阈值过高：容易过度拒答' : threshold < 0.35 ? '阈值过低：容易把无关条款放进来' : '阈值合理：相关条款能进来，噪声被挡住';
-          return `
-            <h1>检索策略</h1>
-            <dl class="pv-kv">
-              <dt>检索方式</dt><dd>${esc(d.retrieval)}</dd>
-              <dt>top_k</dt><dd>${k} 条</dd>
-              <dt>重排</dt><dd>${d.rerank ? '开启' : '关闭'}</dd>
-              <dt>采用阈值</dt><dd>${esc(d.threshold)}</dd>
-              <dt>强制引用</dt><dd>${d.citation_required ? '是' : '否'}</dd>
-            </dl>
-            <table class="pv-table">
-              <thead><tr><th>条款</th><th>标题</th><th>重排分数</th></tr></thead>
-              <tbody>
-                <tr><td>3.2.1</td><td>运输破损处理规则</td><td>0.91</td></tr>
-                <tr><td>3.4.5</td><td>退货申请时限</td><td>0.84</td></tr>
-                <tr><td>3.6.2</td><td>退货运费承担</td><td>0.79</td></tr>
-              </tbody>
-            </table>
-            <p><span class="pv-chip ${threshold > 0.75 || threshold < 0.35 ? 'red' : 'green'}">${risk}</span></p>
-            <div class="pv-note">回答生成后还要做“依据校验”：无引用或与条款冲突 → 追问/拒答/转人工。</div>
-          `;
-        },
-      },
-      {
-        id: 'step-5',
-        title: '业务事实：订单信息必须查接口，不能编',
-        description: `<h1>5. 工具调用</h1>
+    render(d) {
+      const p = Number(d.handoff_prob) || 0;
+      const t = Number(d.threshold) || 0.6;
+      const rules = d.rules || {};
+      const reasons = [];
+      if (p >= t) reasons.push(`P(handoff)=${p} ≥ τ=${t}`);
+      if (rules.explicit_request) reasons.push('explicit request');
+      if (rules.low_confidence) reasons.push('low confidence');
+      if (Number(rules.repeated_failures) >= 2) reasons.push('repeated failures');
+      if (rules.anger) reasons.push('anger');
+      if (rules.high_risk) reasons.push('high risk');
+      const handoff = reasons.length > 0;
+      const delta = Number(d.current_turn) - Number(d.gold_handoff_turn);
+      return `<h1>Handoff 判定</h1>
+        <p><span class="pv-chip ${handoff ? 'red' : 'green'}">${handoff ? 'handoff' : 'continue'}</span>
+        <span class="pv-chip">P=${esc(p)}</span><span class="pv-chip">τ=${esc(t)}</span></p>
+        ${handoff ? `<p>触发：${reasons.map((x) => `<span class="pv-chip red">${esc(x)}</span>`).join('')}</p>` : '<p>未触发，继续当前动作。</p>'}
+        <div class="pv-code">current_turn = ${esc(d.current_turn)}
+gold_handoff_turn = ${esc(d.gold_handoff_turn)}
+turn_error = ${Number.isFinite(delta) ? delta : '—'}${delta < 0 ? '（提前）' : delta > 0 ? '（延迟）' : '（正好）'}</div>
+        <div class="pv-note">改 threshold / handoff_prob 看判定；改 current_turn 看提前/延迟。</div>`;
+    },
+  },
+  {
+    id: 'step-6',
+    title: '决策模型选型：rule / 小模型 / 3B / Jev',
+    description: `<h1>6. 决策模型选型</h1>
+<p><strong>3B 不适合做 70–500ms 的决策器。</strong> 决策层优先小模型；3B 只用于生成/解释。</p>
 <ul>
-<li>function calling / JSON schema 触发 <code>order_lookup</code>；参数由后端校验。</li>
-<li>只读 mock API；结果写回 state 后再生成 answer。</li>
-<li>not found / timeout / invalid id → clarify 或 handoff；不得 fallback 编造。</li>
+<li><strong>rules</strong>：延迟最低，slot F1 低，适合做兜底。</li>
+<li><strong>small encoder / 0.5B</strong>：25–100ms，slot F1 高，可训练、可校准。</li>
+<li><strong>3B prompt</strong>：1s+，置信度差；适合做 baseline，不做线上门控。</li>
+<li><strong>Jev-like API</strong>：70–500ms，typed + calibrated；如果允许云 API 可作为上界对照。</li>
 </ul>
-<p><strong>指标：</strong>existence / not-found / timeout 三类用例；回答中的 status、signed_at 与接口一致率。</p>
-<p><strong>风险：</strong>模型传错 order_id、越权查询；后端必须做 schema + allowlist 校验。</p>`,
-        code: `{
-  "tool": "order_lookup",
-  "mode": "function_calling",
-  "read_only": true,
-  "order_id": "OD20261208-8842",
-  "timeout_ms": 800
+<p><strong>指标：</strong>slot F1、handoff F1、ECE/Brier、p95 latency；本地部署还要看内存。</p>`,
+    code: `{
+  "candidate": "small_encoder",
+  "options": {
+    "rules":         { "latency_ms": 1,    "slot_f1": 0.62, "ece": 0.00, "local": true },
+    "small_encoder": { "latency_ms": 25,   "slot_f1": 0.84, "ece": 0.06, "local": true },
+    "3b_prompt":     { "latency_ms": 1200, "slot_f1": 0.79, "ece": 0.18, "local": true },
+    "jev_api":       { "latency_ms": 180,  "slot_f1": 0.86, "ece": 0.04, "local": false }
+  },
+  "constraint": { "latency_ms": 500, "local": true }
 }`,
-        render(d) {
-          const found = d.order_id === 'OD20261208-8842';
-          if (!found) {
-            return `
-              <h1>工具调用结果</h1>
-              <p><span class="pv-chip red">订单不存在</span></p>
-              <div class="pv-note">系统不应编造结果，应追问用户核对订单号，或转人工。</div>
-            `;
-          }
-          return `
-            <h1>工具调用结果</h1>
-            <p><span class="pv-chip green">order_lookup success</span> <span class="pv-chip">read_only</span></p>
-            <dl class="pv-kv">
-              <dt>商品</dt><dd>KFR-35GW 空调</dd>
-              <dt>状态</dt><dd>已签收</dd>
-              <dt>签收时间</dt><dd>2026-12-29 16:40</dd>
-              <dt>物流</dt><dd>顺丰速运 SF1420****</dd>
-              <dt>破损标记</dt><dd><span class="pv-chip amber">true</span></dd>
-            </dl>
-            <div class="pv-note">试试把 order_id 改成不存在的订单号，看系统如何拒答/追问。</div>
-          `;
-        },
-      },
-      {
-        id: 'step-6',
-        title: '本地部署：模型太大跑不动，怎么压缩？',
-        description: `<h1>6. 量化与本地部署</h1>
-<p><strong>约束：</strong>16GB RAM / CPU；FP16 7B 不可行；4-bit 近似误差可能影响业务条件判断。</p>
+    render(d) {
+      const active = d.candidate || 'small_encoder';
+      const options = d.options || {};
+      const rows = Object.entries(options).map(([name, o]) => {
+        const x = o || {};
+        return `<tr class="${name === active ? 'selected' : ''}"><td>${esc(name)}</td><td>${esc(x.latency_ms)} ms</td><td>${esc(x.slot_f1)}</td><td>${esc(x.ece)}</td><td>${x.local ? 'yes' : 'no'}</td></tr>`;
+      }).join('');
+      const chosen = options[active] || {};
+      const c = d.constraint || {};
+      const ok = Number(chosen.latency_ms) <= Number(c.latency_ms) && (!c.local || chosen.local);
+      return `<h1>模型选型</h1>
+        <table class="pv-table"><thead><tr><th>candidate</th><th>latency</th><th>slot F1</th><th>ECE</th><th>local</th></tr></thead><tbody>${rows}</tbody></table>
+        <p><span class="pv-chip ${ok ? 'green' : 'red'}">${ok ? '满足约束' : '不满足约束'}</span></p>
+        <div class="pv-note">改 candidate 看是否满足 latency / local 约束。</div>`;
+    },
+  },
+  {
+    id: 'step-7',
+    title: '量化：看决策质量，不只看生成文本',
+    description: `<h1>7. 量化对决策的影响</h1>
+<p><strong>关注：</strong>4-bit 是否让 slot / handoff / calibration 变差；不是只看回答像不像。</p>
 <ul>
-<li>Qwen2.5-3B-Instruct；llama.cpp；FP16 / Q8_0 / Q4_K_M 同 runtime 对比。</li>
-<li>指标：file size、peak RSS / VRAM、first-token latency、tokens/s、business accuracy（amount / time / condition）。</li>
-<li>协议：同设备 / 同测试集 / 同上下文 / 同采样参数；warm-up 后 ≥5 runs，report median / IQR。</li>
-<li>distill / prune 仅做扩展对照，不占主线。</li>
+<li>同 runtime（llama.cpp）、同测试集、同 prompt、同 decoding 参数。</li>
+<li>比较 FP16 / Q8_0 / Q4_K_M 的 slot F1、handoff F1、ECE、内存、p95 latency。</li>
+<li>重点检查低频槽位：金额、时限、订单号、适用条件。</li>
+<li>3B 只作为生成组件；决策层如果换成小模型，量化影响另测。</li>
 </ul>
-<p><strong>风险：</strong>HF FP16 vs llama.cpp Q4 的 runtime 不同，速度差异不能全部归因于量化。</p>`,
-        code: `{
+<p><strong>协议：</strong>warm-up 后 ≥5 runs，report median / IQR；保存 raw log。</p>`,
+    code: `{
   "model": "Qwen2.5-3B-Instruct",
-  "runtime": "llama.cpp",
   "quant": "Q4_K_M",
-  "fp16": { "file_gb": 6.0, "mem_gb": 7.2, "first_token_s": 0.8, "accuracy": 0.91 },
-  "q8":   { "file_gb": 3.2, "mem_gb": 4.1, "first_token_s": 1.0, "accuracy": 0.90 },
-  "q4":   { "file_gb": 2.1, "mem_gb": 3.1, "first_token_s": 1.2, "accuracy": 0.87 }
+  "fp16": { "slot_f1": 0.86, "handoff_f1": 0.81, "ece": 0.05, "mem_gb": 7.2, "latency_ms": 800 },
+  "q8":   { "slot_f1": 0.85, "handoff_f1": 0.80, "ece": 0.06, "mem_gb": 4.1, "latency_ms": 950 },
+  "q4":   { "slot_f1": 0.82, "handoff_f1": 0.77, "ece": 0.09, "mem_gb": 3.1, "latency_ms": 1100 }
 }`,
-        render(d) {
-          const active = d.quant || 'Q4_K_M';
-          const rows = [
-            ['FP16', d.fp16, 'FP16'],
-            ['Q8_0', d.q8, 'Q8_0'],
-            ['Q4_K_M', d.q4, 'Q4_K_M'],
-          ].map(([name, o, key]) => {
-            const x = o || {};
-            return `<tr class="${active === key ? 'selected' : ''}"><td>${name}</td><td>${esc(x.file_gb ?? '—')} GB</td><td>${esc(x.mem_gb ?? '—')} GB</td><td>${esc(x.first_token_s ?? '—')} s</td><td>${x.accuracy != null ? Math.round(x.accuracy * 100) + '%' : '—'}</td></tr>`;
-          }).join('');
-          return `
-            <h1>${esc(d.model || '模型')} · ${esc(active)}</h1>
-            <table class="pv-table">
-              <thead><tr><th>版本</th><th>文件</th><th>内存</th><th>首字时延</th><th>业务准确率</th></tr></thead>
-              <tbody>${rows}</tbody>
-            </table>
-            <div class="pv-note">把 quant 改成 FP16 / Q8_0 / Q4_K_M 看差异。演示数据；真实实验必须自己测。</div>
-          `;
-        },
-      },
-      {
-        id: 'step-7',
-        title: '人机协同：什么时候转人工，怎么交接？',
-        description: `<h1>7. Handoff</h1>
+    render(d) {
+      const active = d.quant || 'Q4_K_M';
+      const rows = [['FP16', d.fp16, 'FP16'], ['Q8_0', d.q8, 'Q8_0'], ['Q4_K_M', d.q4, 'Q4_K_M']].map(([name, o, key]) => {
+        const x = o || {};
+        return `<tr class="${active === key ? 'selected' : ''}"><td>${name}</td><td>${esc(x.slot_f1)}</td><td>${esc(x.handoff_f1)}</td><td>${esc(x.ece)}</td><td>${esc(x.mem_gb)} GB</td><td>${esc(x.latency_ms)} ms</td></tr>`;
+      }).join('');
+      return `<h1>${esc(d.model || '模型')} · ${esc(active)}</h1>
+        <table class="pv-table"><thead><tr><th>version</th><th>slot F1</th><th>handoff F1</th><th>ECE</th><th>mem</th><th>p95</th></tr></thead><tbody>${rows}</tbody></table>
+        <div class="pv-note">改 quant 看决策指标与资源 trade-off。演示数据，真实实验需自己测。</div>`;
+    },
+  },
+  {
+    id: 'step-8',
+    title: '评估：按决策事件算，不按句子算',
+    description: `<h1>8. 评估与实验</h1>
 <ul>
-<li><strong>Trigger：</strong>explicit request / repeated failure ≥2 / confidence &lt;0.5 / anger / high-risk complaint。</li>
-<li><strong>Payload：</strong>user intent、verified facts、applicable clauses、pending items、dialogue summary。</li>
-<li>WebSocket takeover；agent 接管后 bot 停答；记录 takeover / return。</li>
+<li><strong>Ablation：</strong>单句 vs +history+state；rule vs small encoder vs 3B prompt；FP16/Q8/Q4；τ sweep。</li>
+<li><strong>指标：</strong>slot F1、correction success、handoff P/R/F1、turn error、ECE/Brier、risk-coverage、task success、p95 latency。</li>
+<li><strong>统计：</strong>paired comparison；McNemar / bootstrap CI；用户测试 10–15 人，report mean±SD。</li>
+<li><strong>复现：</strong>固定测试集、prompt、decoding params；保存 raw decision log。</li>
 </ul>
-<p><strong>指标：</strong>handoff P/R/F1、提前 / 延迟轮数、用户重复说明次数、接管处理时长、摘要完整率。</p>
-<p><strong>风险：</strong>只给按钮不传状态 → 用户重复描述；摘要字段需 schema 化。</p>`,
-        code: `{
-  "user_requested_human": true,
-  "confidence": 0.93,
-  "sentiment": "anxious",
-  "repeated_failures": 0,
-  "high_risk": false
+<p><strong>风险：</strong>只报 accuracy 不报少数类/校准/轮次误差，评审必问。</p>`,
+    code: `{
+  "slot_f1": 0.84,
+  "correction_success": 0.80,
+  "handoff_f1": 0.78,
+  "turn_error": 0.7,
+  "ece": 0.06,
+  "latency_ms": 25
 }`,
-        render(d) {
-          const reasons = [];
-          if (d.user_requested_human) reasons.push('用户明确要求人工');
-          if (Number(d.confidence) < 0.5) reasons.push('模型置信度低于 0.5');
-          if (d.sentiment === 'angry') reasons.push('用户情绪为愤怒');
-          if (Number(d.repeated_failures) >= 2) reasons.push('同一问题连续失败 2 次以上');
-          if (d.high_risk) reasons.push('高风险投诉');
-          const handoff = reasons.length > 0;
-          return `
-            <h1>转人工判定</h1>
-            <p><span class="pv-chip ${handoff ? 'red' : 'green'}">${handoff ? '转人工' : '机器人继续处理'}</span></p>
-            ${handoff ? `<p>触发原因：${reasons.map((x) => `<span class="pv-chip red">${esc(x)}</span>`).join('')}</p>` : '<p>当前没有触发条件。</p>'}
-            <div class="pv-code">接管时携带：
-用户诉求 / 已确认事实 / 适用条款 / 待办事项 / 对话摘要</div>
-            <div class="pv-note">试试把 user_requested_human 改成 false、confidence 改成 0.4。</div>
-          `;
-        },
-      },
-      {
-        id: 'step-8',
-        title: '评测与实验：怎么证明你的系统有效？',
-        description: `<h1>8. 实验设计</h1>
+    render(d) {
+      const items = [
+        ['slot F1', d.slot_f1, 0.80],
+        ['correction', d.correction_success, 0.75],
+        ['handoff F1', d.handoff_f1, 0.75],
+        ['ECE', d.ece, 0.10, true],
+        ['p95 latency', d.latency_ms, 500, true],
+      ];
+      return `<h1>验收指标</h1>
+        <table class="pv-table"><thead><tr><th>metric</th><th>target</th><th>value</th><th>status</th></tr></thead><tbody>
+        ${items.map(([name, val, target, lower]) => {
+          const v = Number(val); const t = Number(target);
+          const pass = lower ? v <= t : v >= t;
+          return `<tr><td>${name}</td><td>${lower ? '≤ ' : '≥ '}${t}</td><td>${v}</td><td class="${pass ? 'pv-ok' : 'pv-bad'}">${pass ? 'pass' : 'fail'}</td></tr>`;
+        }).join('')}
+        </tbody></table>
+        <div class="pv-note">改数值看 pass/fail；turn_error 单独看，不要只看平均。</div>`;
+    },
+  },
+  {
+    id: 'step-9',
+    title: '工程落地：代码拥有 loop，模型只做决策',
+    description: `<h1>9. 工程落地与边界</h1>
 <ul>
-<li><strong>Matrix：</strong>no-RAG vs RAG；single-turn vs +state；FP16 / Q8 / Q4；summary vs no-summary。</li>
-<li><strong>Metrics：</strong>intent macro-F1、answer accuracy（4-level）、Recall@5、MT consistency、p95 latency、peak memory、SUS、task success。</li>
-<li><strong>统计：</strong>paired comparison，McNemar / bootstrap CI；用户测试 10–15 人，report mean±SD。</li>
+<li><strong>服务：</strong>FastAPI + SQLite；决策接口输入 dialogue/state，输出 state_delta/next_action/confidence。</li>
+<li><strong>状态机：</strong>代码校验 schema、更新 state、执行检索/订单/转人工；模型不能直接调工具。</li>
+<li><strong>3B：</strong>可选，仅用于抽取/解释/组织回答；决策层默认 small encoder 或规则。</li>
+<li><strong>日志：</strong>JSONL 保存每轮 state、decision、latency、confidence；用于校准与复现。</li>
 </ul>
-<p><strong>复现：</strong>固定 KB version、test set、prompt、decoding params；保存 raw log。</p>
-<p><strong>风险：</strong>只报 overall accuracy 不写 test size / annotation / baseline，评审必问。</p>`,
-        code: `{
-  "intent_f1": 0.80,
-  "answer_accuracy": 0.80,
-  "recall_at_5": 0.85,
-  "multi_turn_consistency": 0.85,
-  "first_token_s": 3.0,
-  "peak_mem_gb": 3.5,
-  "sus": 70,
-  "task_success": 0.80
-}`,
-        render(d) {
-          const items = [
-            ['意图宏平均 F1', d.intent_f1, 0.80],
-            ['回答准确率', d.answer_accuracy, 0.80],
-            ['Recall@5', d.recall_at_5, 0.85],
-            ['多轮一致性', d.multi_turn_consistency, 0.85],
-            ['SUS', d.sus, 70, true],
-            ['关键任务完成率', d.task_success, 0.80],
-          ];
-          return `
-            <h1>验收指标</h1>
-            <table class="pv-table">
-              <thead><tr><th>指标</th><th>目标</th><th>你的值</th><th>判断</th></tr></thead>
-              <tbody>
-                ${items.map(([name, val, target, isScore]) => {
-                  const v = Number(val);
-                  const t = Number(target);
-                  const pass = isScore ? v >= t : v >= t;
-                  return `<tr><td>${name}</td><td>${isScore ? t : Math.round(t * 100) + '%'}</td><td>${isScore ? v : Math.round(v * 100) + '%'}</td><td class="${pass ? 'pv-ok' : 'pv-bad'}">${pass ? '达标' : '未达标'}</td></tr>`;
-                }).join('')}
-              </tbody>
-            </table>
-            <div class="pv-note">改小数值看判定变化。真实目标可按你的开发集基线调整，但要在中期检查前固定。</div>
-          `;
-        },
-      },
-      {
-        id: 'step-9',
-        title: '后端技术栈与避坑',
-        description: `<h1>9. 后端栈与避坑</h1>
-<ul>
-<li>FastAPI + SQLite；FAISS / Chroma；bge-small-zh-v1.5 + bge-reranker-base；llama.cpp。</li>
-<li>本机单机运行；mock order API；JSONL log：state / retrieved clauses / latency / memory / handoff flag。</li>
-</ul>
-<p><strong>不要：</strong>multi-agent、full fine-tune、real user data、只做 demo 不做 eval。</p>`,
-        code: `{
-  "api": "FastAPI REST / SSE / WebSocket",
-  "backend": "Python 3.11",
+<p><strong>不要：</strong>让 LLM 自由决定 handoff、自动发送、修改订单、处理真实用户数据。</p>
+<p><strong>论文边界：</strong>数据为 public + synthetic / mock；无真实企业部署；external validity 有限。这一点要在论文里明确写，不要包装成真实生产系统。</p>
+<p><strong>最小闭环：</strong>dialogue → state_delta → next_action → 代码执行 → 记录 → 下一轮。</p>`,
+    code: `{
+  "service": "FastAPI",
   "db": "SQLite",
-  "vector": "FAISS / Chroma",
-  "runtime": "llama.cpp",
-  "model": "Qwen2.5-3B-Instruct",
-  "avoid": ["multi-agent", "full fine-tune", "real customer data"]
+  "decision": "small encoder / rules",
+  "llm": "optional 3B for extraction or explanation",
+  "actions_owner": "backend code",
+  "log": "JSONL"
 }`,
-        render(d) {
-          return `
-            <h1>推荐技术栈</h1>
-            <dl class="pv-kv">
-              <dt>接口</dt><dd>${esc(d.api)}</dd>
-              <dt>后端</dt><dd>${esc(d.backend)}</dd>
-              <dt>数据库</dt><dd>${esc(d.db)}</dd>
-              <dt>向量库</dt><dd>${esc(d.vector)}</dd>
-              <dt>推理</dt><dd>${esc(d.runtime)}</dd>
-              <dt>模型</dt><dd>${esc(d.model)}</dd>
-            </dl>
-            <p>不要做：</p>
-            <p>${(d.avoid || []).map((x) => `<span class="pv-chip red">${esc(x)}</span>`).join('')}</p>
-            <div class="pv-note">毕设的加分项不是“技术堆料”，而是把一条主线做完整、测清楚、讲明白。</div>
-          `;
-        },
-      },
-    ];
-export { esc }
+    render(d) {
+      return `<h1>落地边界</h1>
+        <dl class="pv-kv">
+          <dt>service</dt><dd>${esc(d.service)}</dd>
+          <dt>decision</dt><dd>${esc(d.decision)}</dd>
+          <dt>llm</dt><dd>${esc(d.llm)}</dd>
+          <dt>actions owner</dt><dd>${esc(d.actions_owner)}</dd>
+        </dl>
+        <div class="pv-note">模型输出 decision，代码拥有 loop。</div>`;
+    },
+  },
+];
+
+export { esc };
