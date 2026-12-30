@@ -66,6 +66,7 @@ npm run dev
 
 - 地址：http://127.0.0.1:5173/explain.html
 - 参考项目：https://github.com/254558/react-interactive-tutorial
+- 实现：React + Vite，`explain.html` 多入口；组件在 `src/tutorial/`
 - 布局：左侧“问题 / 技术 / 验证”讲解 + 右侧可编辑 `system.json` + 下方实时输出
 - 只讲后端，不讲前端
 - 9 步：总体技术路线、数据与知识库、多轮意图识别、RAG/引用/拒答、订单工具调用、量化与本地部署、转人工协同、评测与实验、后端技术栈与避坑
