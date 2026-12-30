@@ -6,15 +6,16 @@ export const STEPS = [
         id: 'step-1',
         title: '先定技术路线：这个系统由哪几层组成？',
         description: `<h1>1. 技术路线</h1>
-<p><strong>约束：</strong>2 个月、16GB 本地、无真实数据、要可评测。</p>
+<p><strong>约束：</strong>16GB 内存 / CPU；无真实订单；需可复现评测。</p>
 <ul>
-<li><strong>模型：</strong>Qwen2.5-3B-Instruct + llama.cpp GGUF Q4_K_M；7B 仅 8GB+ 显存再试。</li>
-<li><strong>后端：</strong>FastAPI + SQLite；FAISS/Chroma + BM25 + bge-reranker。</li>
-<li><strong>对话：</strong>一次 LLM 结构化输出意图/情感/槽位；状态 JSON；查询改写。</li>
-<li><strong>业务：</strong>只读模拟订单接口；证据不足拒答；规则触发转人工。</li>
+<li><strong>模型：</strong>Qwen2.5-3B-Instruct；llama.cpp + GGUF Q4_K_M；7B 仅在 8GB+ 显存上作为上限对照。</li>
+<li><strong>检索：</strong>条款级 chunk + metadata；BM25 + FAISS hybrid；bge-reranker-base 重排。</li>
+<li><strong>对话：</strong>单次 LLM 结构化输出 intent / sentiment / slots；状态 JSON；query rewrite。</li>
+<li><strong>工具：</strong>order_lookup 只读 mock API；证据不足 → 澄清 / 拒答；规则触发 handoff。</li>
+<li><strong>服务：</strong>FastAPI + SQLite；SSE / WebSocket；日志记录状态、检索、时延、内存。</li>
 </ul>
-<p><strong>验证：</strong>意图 F1、回答准确率、Recall@5、多轮一致性、首字时延/内存、SUS。</p>
-<blockquote><p><strong>不要：</strong>多 Agent、全量微调、真实用户数据；先做闭环再优化。</p></blockquote>`,
+<p><strong>验收：</strong>intent macro-F1 ≥ 0.80；answer acc ≥ 80%；Recall@5 ≥ 0.85；多轮一致性 ≥ 85%；4-bit 相对 FP16 掉点 ≤ 5pp；SUS ≥ 70；任务完成率 ≥ 80%。</p>
+<p><strong>取舍：</strong>不做 multi-agent、full fine-tune、真实用户数据；先闭环，distill/prune 只做扩展对照。</p>`,
         code: `{
   "deploy": "本地/边缘设备",
   "model": "Qwen2.5-3B-Instruct",
@@ -56,15 +57,14 @@ export const STEPS = [
         id: 'step-2',
         title: '数据与知识库：没有评测集，后面都测不了',
         description: `<h1>2. 数据与评测集</h1>
-<p>没有评测集，后面所有技术选择都不可验证。</p>
 <ul>
-<li>公开商品说明/售后规则/FAQ + 模拟工单/对话；不碰真实用户数据。</li>
-<li>条款按 <code>product_category / business_type / effective_date</code> 切分，保留 <code>source / version</code>。</li>
-<li>最低规模：200 条款、8 意图、4 情绪、150 段对话、500 轮测试。</li>
-<li>按会话划分 train/test；双人标注，报告 Kappa。</li>
+<li><strong>语料：</strong>公开商品说明 / 售后规则 / FAQ + 模拟工单与多轮对话；订单数据全部 mock。</li>
+<li><strong>知识库：</strong>≥200 条条款，按 <code>product_category / business_type / effective_date</code> 切分，保留 <code>source / version</code>。</li>
+<li><strong>标注：</strong>≥8 意图、4 情绪（neutral / satisfied / anxious / angry）、150 段多轮、500 轮测试；字段含 intent、gold clauses、reference answer、expected action。</li>
+<li><strong>划分：</strong>按 session split，防止 paraphrase leakage；双人标注，报告 Cohen's κ。</li>
 </ul>
-<p><strong>验证：</strong>数据规模 + 标注一致性；测试集不泄漏。</p>
-<blockquote><p><strong>坑：</strong>只写“7 天无理由”没有条款号/版本，后面引用和拒答无法复现。</p></blockquote>`,
+<p><strong>指标：</strong>数据规模、类别分布、标注一致性；测试集固定版本，实验期间不改。</p>
+<p><strong>风险：</strong>条款无编号 / 版本会导致 citation 与 abstention 不可复现；合成数据需人工抽检。</p>`,
         code: `{
   "kb_clauses": 200,
   "intent_classes": 8,
@@ -96,15 +96,15 @@ export const STEPS = [
         id: 'step-3',
         title: '多轮意图识别：用户说“那运费呢”怎么办？',
         description: `<h1>3. 多轮意图与状态</h1>
-<p><strong>问题：</strong>“那运费谁出？”脱离上文无法分类。</p>
+<p><strong>问题：</strong>省略主语、指代“那”、中途改需求；单句分类会 drift。</p>
 <ul>
-<li>状态只存已确认事实：product / order / issue / reason / status / sentiment / pending。</li>
-<li>一次 LLM 调用输出 intent + sentiment + slots；不做多模型。</li>
-<li>用户更正覆盖旧值；多商品指代不明先澄清。</li>
-<li>当前句 + 最近 4 轮 + 状态 → 意图；追问改写成完整 query。</li>
+<li><strong>State schema：</strong>product / order_id / issue / reason / delivery_status / sentiment / verified_facts / pending。</li>
+<li>一次 LLM 调用输出 JSON：intent、sentiment、slots、need_clarify、need_handoff；不做多模型串行。</li>
+<li>用户更正 overwrite 旧值；多商品订单歧义先 clarify；window = 4 turns。</li>
+<li>Query rewrite：当前句 + state + 最近 4 轮 → 完整检索 query。</li>
 </ul>
-<p><strong>验证：</strong>单句 vs +历史+状态；意图 macro-F1、槽位准确率、多轮一致性。</p>
-<blockquote><p><strong>坑：</strong>把全部历史塞 prompt；状态应精简。</p></blockquote>`,
+<p><strong>指标：</strong>单句 vs +history+state；intent macro-F1、slot accuracy、correction success、多轮一致性。</p>
+<p><strong>风险：</strong>全量 history 拼 prompt 会拉长上下文并引入噪声；状态只保留 confirmed facts。</p>`,
         code: `{
   "use_state": true,
   "window_turns": 4,
@@ -136,14 +136,14 @@ ${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状�
       {
         id: 'step-4',
         title: '回答准确性：RAG、引用和拒答',
-        description: `<h1>4. RAG / 引用 / 拒答</h1>
+        description: `<h1>4. RAG / Citation / Abstention</h1>
 <ul>
-<li>条款切分 + metadata；BM25 + 向量 hybrid；bge-reranker top 3–5。</li>
-<li>回答强制带条款号；金额/时限/条件与条款逐项核对。</li>
-<li>检索分 &lt; threshold、条款冲突、超范围 → 追问/拒答/转人工。</li>
+<li>条款级 chunk；metadata filter（category / type / effective_date）；BM25 + vector hybrid；bge-reranker top 3–5。</li>
+<li>Answer 强制引用 clause id；金额、时限、条件逐项对齐原文。</li>
+<li>score &lt; τ、clause conflict、out-of-scope → clarify / abstain / handoff。</li>
 </ul>
-<p><strong>验证：</strong>RAG on/off；Recall@5、引用一致率、无依据回答率。</p>
-<blockquote><p><strong>坑：</strong>只测回答像不像；不测检索是否召回了正确条款。</p></blockquote>`,
+<p><strong>指标：</strong>RAG on/off；Recall@5、MRR、citation consistency、unfounded answer rate、abstention appropriateness。</p>
+<p><strong>风险：</strong>只评 answer accuracy 无法定位是 retrieval miss 还是 generation misread；错误案例要分因。</p>`,
         code: `{
   "retrieval": "hybrid",
   "top_k": 3,
@@ -182,12 +182,12 @@ ${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状�
         title: '业务事实：订单信息必须查接口，不能编',
         description: `<h1>5. 工具调用</h1>
 <ul>
-<li>function calling / JSON schema 决定是否调 <code>order_lookup</code>。</li>
-<li>接口只读、模拟数据；结果写回状态，再生成回答。</li>
-<li>订单不存在/超时 → 追问或转人工，不编造。</li>
+<li>function calling / JSON schema 触发 <code>order_lookup</code>；参数由后端校验。</li>
+<li>只读 mock API；结果写回 state 后再生成 answer。</li>
+<li>not found / timeout / invalid id → clarify 或 handoff；不得 fallback 编造。</li>
 </ul>
-<p><strong>验证：</strong>存在/不存在/超时三类用例；回答中的状态、时间与接口一致。</p>
-<blockquote><p><strong>坑：</strong>模型传错 order_id 不做后端校验。</p></blockquote>`,
+<p><strong>指标：</strong>existence / not-found / timeout 三类用例；回答中的 status、signed_at 与接口一致率。</p>
+<p><strong>风险：</strong>模型传错 order_id、越权查询；后端必须做 schema + allowlist 校验。</p>`,
         code: `{
   "tool": "order_lookup",
   "mode": "function_calling",
@@ -222,14 +222,14 @@ ${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状�
         id: 'step-6',
         title: '本地部署：模型太大跑不动，怎么压缩？',
         description: `<h1>6. 量化与本地部署</h1>
-<p><strong>约束：</strong>16GB 内存/CPU；FP16 7B 跑不动；4-bit 可能损失业务精度。</p>
+<p><strong>约束：</strong>16GB RAM / CPU；FP16 7B 不可行；4-bit 近似误差可能影响业务条件判断。</p>
 <ul>
 <li>Qwen2.5-3B-Instruct；llama.cpp；FP16 / Q8_0 / Q4_K_M 同 runtime 对比。</li>
-<li>测：文件、峰值内存、首字时延、业务准确率（金额/时限/条件）。</li>
-<li>蒸馏/剪枝只做扩展；不占主线。</li>
+<li>指标：file size、peak RSS / VRAM、first-token latency、tokens/s、business accuracy（amount / time / condition）。</li>
+<li>协议：同设备 / 同测试集 / 同上下文 / 同采样参数；warm-up 后 ≥5 runs，report median / IQR。</li>
+<li>distill / prune 仅做扩展对照，不占主线。</li>
 </ul>
-<p><strong>验证：</strong>同设备同测试集同参数，预热后 ≥5 次，中位数/IQR。</p>
-<blockquote><p><strong>坑：</strong>HF FP16 与 llama.cpp Q4 比速度，变量不止量化。</p></blockquote>`,
+<p><strong>风险：</strong>HF FP16 vs llama.cpp Q4 的 runtime 不同，速度差异不能全部归因于量化。</p>`,
         code: `{
   "model": "Qwen2.5-3B-Instruct",
   "runtime": "llama.cpp",
@@ -261,14 +261,14 @@ ${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状�
       {
         id: 'step-7',
         title: '人机协同：什么时候转人工，怎么交接？',
-        description: `<h1>7. 转人工</h1>
+        description: `<h1>7. Handoff</h1>
 <ul>
-<li>触发：用户要求 / 连续失败 ≥2 / 置信度 &lt;0.5 / angry / 高风险投诉。</li>
-<li>转接传摘要：诉求、已确认事实、适用条款、待办。</li>
-<li>WebSocket 接管；接管后机器人停答。</li>
+<li><strong>Trigger：</strong>explicit request / repeated failure ≥2 / confidence &lt;0.5 / anger / high-risk complaint。</li>
+<li><strong>Payload：</strong>user intent、verified facts、applicable clauses、pending items、dialogue summary。</li>
+<li>WebSocket takeover；agent 接管后 bot 停答；记录 takeover / return。</li>
 </ul>
-<p><strong>验证：</strong>转人工 P/R/F1、提前/延迟轮数、重复说明次数、接管时长。</p>
-<blockquote><p><strong>坑：</strong>只有按钮，不传状态，用户从头再说。</p></blockquote>`,
+<p><strong>指标：</strong>handoff P/R/F1、提前 / 延迟轮数、用户重复说明次数、接管处理时长、摘要完整率。</p>
+<p><strong>风险：</strong>只给按钮不传状态 → 用户重复描述；摘要字段需 schema 化。</p>`,
         code: `{
   "user_requested_human": true,
   "confidence": 0.93,
@@ -297,14 +297,14 @@ ${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状�
       {
         id: 'step-8',
         title: '评测与实验：怎么证明你的系统有效？',
-        description: `<h1>8. 评测与实验</h1>
+        description: `<h1>8. 实验设计</h1>
 <ul>
-<li>对照：无 RAG vs RAG；单句 vs +状态；FP16/Q8/Q4；有/无摘要。</li>
-<li>指标：意图 F1、回答准确率、Recall@5、多轮一致性、首字时延/内存、SUS、任务完成率。</li>
-<li>用户测试 10–15 人；mean±SD；配对比较用 McNemar / bootstrap。</li>
+<li><strong>Matrix：</strong>no-RAG vs RAG；single-turn vs +state；FP16 / Q8 / Q4；summary vs no-summary。</li>
+<li><strong>Metrics：</strong>intent macro-F1、answer accuracy（4-level）、Recall@5、MT consistency、p95 latency、peak memory、SUS、task success。</li>
+<li><strong>统计：</strong>paired comparison，McNemar / bootstrap CI；用户测试 10–15 人，report mean±SD。</li>
 </ul>
-<p><strong>验证：</strong>测试集独立、参数固定、结果可复现。</p>
-<blockquote><p><strong>坑：</strong>只报一个总准确率，不写测试集规模/标注/基线。</p></blockquote>`,
+<p><strong>复现：</strong>固定 KB version、test set、prompt、decoding params；保存 raw log。</p>
+<p><strong>风险：</strong>只报 overall accuracy 不写 test size / annotation / baseline，评审必问。</p>`,
         code: `{
   "intent_f1": 0.80,
   "answer_accuracy": 0.80,
@@ -343,14 +343,13 @@ ${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状�
       },
       {
         id: 'step-9',
-        title: '后端技术栈与避坑：2 个月到底做什么',
-        description: `<h1>9. 后端技术栈与排期</h1>
+        title: '后端技术栈与避坑',
+        description: `<h1>9. 后端栈与避坑</h1>
 <ul>
-<li>FastAPI + SQLite；FAISS/Chroma；bge-small-zh + bge-reranker；llama.cpp。</li>
-<li>单机本地运行；订单接口 mock；日志 JSONL 记录每轮状态/检索/时延/内存。</li>
-<li>9 周：数据 1、基线 2、RAG/状态 3–4、转人工 5、联调 6、量化 7、用户测试 8、论文 9。</li>
+<li>FastAPI + SQLite；FAISS / Chroma；bge-small-zh-v1.5 + bge-reranker-base；llama.cpp。</li>
+<li>本机单机运行；mock order API；JSONL log：state / retrieved clauses / latency / memory / handoff flag。</li>
 </ul>
-<blockquote><p><strong>不要：</strong>多 Agent、全量微调、真实用户数据、只做演示不做评测。</p></blockquote>`,
+<p><strong>不要：</strong>multi-agent、full fine-tune、real user data、只做 demo 不做 eval。</p>`,
         code: `{
   "api": "FastAPI REST / SSE / WebSocket",
   "backend": "Python 3.11",
