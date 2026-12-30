@@ -4,24 +4,20 @@ const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '
 export const STEPS = [
   {
     id: 'step-1',
-    title: '只做决策层：多轮状态追踪 + 转人工',
-    description: `<h1>1. 课题定位</h1>
-<p><strong>为什么不做“大而全”：</strong></p>
+    title: '为什么做这个',
+    description: `<h1>为什么做这个</h1>
+<p><strong>核心判断：</strong>3B + 无真实数据做不了全自动客服；把问题收缩到决策层。</p>
+<p><strong>价值：</strong>客服失败集中在状态丢失、错误承诺、转人工太早/太晚；决策层直接对应这些，而且可评测、可替换模型。</p>
+<p><strong>为什么别的方案不行：</strong></p>
 <ul>
-<li><strong>无真实用户 / 企业售后数据</strong> → 没有可靠 ground truth；更大模型只是更流畅地拟合模拟数据。</li>
-<li><strong>无真实业务结果</strong> → 无法验证回答质量、转人工时机；SUS / 任务完成率也只是同学自测。</li>
-<li><strong>算力不是瓶颈</strong>：租 GPU 解决不了标注、评测和数据分布问题。</li>
-<li><strong>3B 做全链路会误差复合</strong>：意图 + 情感 + RAG + 回答 + 拒答 + 转人工，任何一环错都会往下传。</li>
+<li><strong>全自动客服：</strong>3B 全链路误差复合；无真实数据没有 ground truth。</li>
+<li><strong>纯 RAG QA：</strong>只是检索/prompt demo，不解决状态、转人工、决策。</li>
+<li><strong>3B 当 decision model：</strong>1s+，置信度不校准，不适合 70–500ms 门控。</li>
+<li><strong>大模型 + 云算力：</strong>算力不解决数据与评测；无真实业务结果，只是更流畅地拟合模拟数据。</li>
+<li><strong>多 Agent / 微调：</strong>复杂度和数据量不匹配；评测成本高。</li>
 </ul>
-<p><strong>不做：</strong>全自动客服、长回复生成、多 Agent、复杂工具链。</p>
-<p><strong>只做：</strong>给定对话 + 当前状态，输出 <code>state_delta</code> + <code>next_action</code> + <code>confidence</code>。</p>
-<ul>
-<li><code>next_action</code>：answer / clarify / refuse / handoff。</li>
-<li>代码负责检索、订单接口、发送权限、转人工；模型不直接执行动作。</li>
-<li>3B 只是可选组件；小模型 / 规则 / Jev-like 决策器都可以替换它。</li>
-</ul>
-<p><strong>为什么值得做：</strong>客服失败主要不是“回答不好”，而是状态丢失、错误承诺、转人工太早/太晚。</p>
-<p><strong>指标：</strong>slot F1、correction success、handoff P/R/F1、turn error、ECE/Brier、task success、p95 latency。</p>`,
+<p><strong>我们做什么：</strong>输入 dialogue + state，输出 <code>state_delta</code> + <code>next_action</code> + <code>confidence</code>；代码负责检索、工具、转人工。</p>
+<p><strong>边界：</strong>public + synthetic；不声称生产级效果；3B 只是可选组件。</p>`,
     code: `{
   "task": "dialogue_decision",
   "input": ["dialogue", "state", "policy"],
@@ -41,16 +37,16 @@ export const STEPS = [
   },
   {
     id: 'step-2',
-    title: '输出 schema：typed decision，不是自由文本',
-    description: `<h1>2. 输出 schema</h1>
-<p>模型不返回一段话，返回固定字段。建议用 JSON Schema / constrained decoding 约束。</p>
+    title: '核心思路：typed decision',
+    description: `<h1>核心思路：typed decision</h1>
+<p>把客服建模成 typed decision 问题，不做端到端生成。</p>
 <ul>
-<li><code>state_delta</code>：只返回本轮新增或修改的槽位，不重复整个 state。</li>
-<li><code>next_action</code>：单标签分类；不要把“回答 + 追问 + 转人工”混在一个字符串里。</li>
-<li><code>confidence</code>：要校准；后续用 ECE / Brier 评估。</li>
-<li>解析失败 / 字段缺失 / 非法动作 → 直接降级到 <code>clarify</code> 或 <code>handoff</code>。</li>
+<li>输入：<code>dialogue</code> + <code>state</code> + <code>policy</code>。</li>
+<li>输出：<code>state_delta</code>（只含本轮变化）+ <code>next_action</code>（answer / clarify / refuse / handoff）+ <code>confidence</code>。</li>
+<li>代码拥有 loop：schema 校验、状态合并、检索/订单/转人工；模型不直接执行动作。</li>
+<li>解析失败 / 非法 action → 降级 <code>clarify</code> 或 <code>handoff</code>；模型可替换（rules / small encoder / 3B / Jev）。</li>
 </ul>
-<p><strong>建议槽位：</strong><code>product / order_id / issue / reason / delivery_status / sentiment / pending / verified_facts</code>。</p>`,
+<p><strong>槽位：</strong><code>product / order_id / issue / reason / delivery_status / sentiment / pending / verified_facts</code>。</p>`,
     code: `{
   "dialogue": ["我买的空调昨天送到，外包装破了，能退吗？", "那运费谁出？"],
   "state": {
@@ -76,16 +72,15 @@ confidence = 校准后的概率</div>
   },
   {
     id: 'step-3',
-    title: '数据与标注：按决策事件标注',
-    description: `<h1>3. 数据与标注</h1>
+    title: '数据与标注',
+    description: `<h1>数据与标注</h1>
 <ul>
-<li><strong>数据：</strong>公开售后规则 + 模拟多轮对话；每轮标注 <code>state_delta</code>、gold slots、<code>next_action</code>、是否应转人工及合适轮次。</li>
-<li><strong>覆盖：</strong>省略主语、指代“那”、用户更正、多商品歧义、重复失败、愤怒、明确要人工。</li>
-<li><strong>划分：</strong>按 session split；同一模板的 paraphrase 不跨 train/test。</li>
-<li><strong>一致性：</strong>双人标注，报告 Cohen's κ；测试集固定版本。</li>
+<li>公开售后规则/FAQ + 模拟多轮对话；覆盖省略、指代、更正、歧义、重复失败、愤怒、明确要人工。</li>
+<li>每轮标：<code>state_delta</code>、gold slots、<code>next_action</code>、是否应转人工及合适轮次。</li>
+<li>按 session split；双人标注；报告 Cohen's κ；测试集冻结。</li>
+<li>最低规模：150 段多轮、500 轮决策；handoff 少数类单独统计。</li>
 </ul>
-<p><strong>最低规模：</strong>150 段多轮、500 轮决策；handoff 正例要单独统计，注意类别不平衡。</p>
-<p><strong>指标：</strong>slot F1、correction success、handoff P/R/F1、turn error、ECE/Brier。</p>`,
+<p><strong>为什么可行：</strong>数据可控、可复现、无隐私问题；后续可接少量企业脱敏数据做 external validation，但不是前提。</p>`,
     code: `{
   "sessions": 150,
   "turns": 500,
@@ -109,15 +104,15 @@ confidence = 校准后的概率</div>
   },
   {
     id: 'step-4',
-    title: '状态追踪：只更新 delta，用户更正覆盖旧值',
-    description: `<h1>4. 多轮状态追踪</h1>
-<p><strong>问题：</strong>“那运费谁出？”脱离上文无法解析；“不是空调，是冰箱”要覆盖旧值。</p>
+    title: '多轮状态追踪',
+    description: `<h1>多轮状态追踪</h1>
 <ul>
-<li>输入：当前句 + 最近 4 轮 + 当前 state；输出只含变化的 <code>state_delta</code>。</li>
-<li>用户更正：<code>on_correction = overwrite</code>；保留 <code>verified_facts</code> 与 <code>pending</code>。</li>
+<li>输入当前句 + 最近 4 轮 + 当前 state；输出只含变化的 <code>state_delta</code>。</li>
+<li>用户更正：<code>on_correction = overwrite</code>；保留 <code>verified_facts</code> / <code>pending</code>。</li>
 <li>多商品 / 多订单歧义：<code>next_action = clarify</code>，不要猜。</li>
-<li>状态只保留 confirmed facts；不要把全量 history 拼进 prompt。</li>
+<li>状态只保留 confirmed facts；不把全量 history 拼进 prompt。</li>
 </ul>
+<p><strong>技术：</strong>rules / small encoder / 3B JSON prompt 均可；小模型优先。</p>
 <p><strong>指标：</strong>slot F1、correction success、clarification accuracy、多轮一致性。</p>`,
     code: `{
   "use_history": true,
@@ -154,16 +149,15 @@ confidence = 校准后的概率</div>
   },
   {
     id: 'step-5',
-    title: '转人工决策：阈值 + 规则 + 轮次偏差',
-    description: `<h1>5. 转人工决策</h1>
-<p><strong>目标：</strong>每一轮输出 <code>P(handoff)</code> 与 <code>next_action</code>；不要只在最后猜一次。</p>
+    title: '转人工决策',
+    description: `<h1>转人工决策</h1>
 <ul>
+<li>每轮输出 <code>P(handoff)</code> 与 <code>next_action</code>，不要只在最后猜一次。</li>
 <li>融合：模型概率 + 规则（明确要求 / 连续失败 ≥2 / 置信度 &lt;0.5 / anger / high-risk）。</li>
-<li>阈值 τ 在 dev set 上选；测试集只看一次。</li>
-<li>评价用 P/R/F1 + 轮次误差；可参考 GT-T（tolerance 内提前转接可接受）。</li>
-<li>提前转接 vs 延迟转接要分开统计；延迟通常更贵。</li>
+<li>阈值 τ 在 dev set 选；测试集只看一次；提前/延迟分开统计。</li>
+<li>指标：handoff P/R/F1、mean turn error、early/late rate、calibration；正例少，别只报 accuracy。</li>
 </ul>
-<p><strong>指标：</strong>handoff P/R/F1、mean turn error、early/late rate、calibration。</p>`,
+<p><strong>参考：</strong>GT-T（tolerance 内提前转接可接受）；baseline 用规则，模型用 small encoder / 3B prompt，Jev API 可做上界。</p>`,
     code: `{
   "handoff_prob": 0.71,
   "threshold": 0.60,
@@ -202,16 +196,15 @@ turn_error = ${Number.isFinite(delta) ? delta : '—'}${delta < 0 ? '（提前�
   },
   {
     id: 'step-6',
-    title: '决策模型选型：rule / 小模型 / 3B / Jev',
-    description: `<h1>6. 决策模型选型</h1>
-<p><strong>3B 不适合做 70–500ms 的决策器。</strong> 决策层优先小模型；3B 只用于生成/解释。</p>
+    title: '决策模型选型',
+    description: `<h1>决策模型选型</h1>
 <ul>
-<li><strong>rules</strong>：延迟最低，slot F1 低，适合做兜底。</li>
-<li><strong>small encoder / 0.5B</strong>：25–100ms，slot F1 高，可训练、可校准。</li>
-<li><strong>3B prompt</strong>：1s+，置信度差；适合做 baseline，不做线上门控。</li>
-<li><strong>Jev-like API</strong>：70–500ms，typed + calibrated；如果允许云 API 可作为上界对照。</li>
+<li>决策层要 70–500ms 级响应；3B 生成模型不适合做高频门控。</li>
+<li>候选：rules、small encoder / 0.5B、3B JSON prompt、Jev-like API。</li>
+<li>约束：p95 latency、local 部署、内存、ECE/Brier。</li>
+<li>选择：本地优先 small encoder；Jev API 作为上界/baseline，不作为本地依赖；3B 只做抽取/解释/生成。</li>
 </ul>
-<p><strong>指标：</strong>slot F1、handoff F1、ECE/Brier、p95 latency；本地部署还要看内存。</p>`,
+<p><strong>评测：</strong>slot F1、handoff F1、ECE、p95 latency；同测试集比较。</p>`,
     code: `{
   "candidate": "small_encoder",
   "options": {
@@ -240,16 +233,15 @@ turn_error = ${Number.isFinite(delta) ? delta : '—'}${delta < 0 ? '（提前�
   },
   {
     id: 'step-7',
-    title: '量化：看决策质量，不只看生成文本',
-    description: `<h1>7. 量化对决策的影响</h1>
-<p><strong>关注：</strong>4-bit 是否让 slot / handoff / calibration 变差；不是只看回答像不像。</p>
+    title: '量化与本地部署',
+    description: `<h1>量化与本地部署</h1>
 <ul>
-<li>同 runtime（llama.cpp）、同测试集、同 prompt、同 decoding 参数。</li>
-<li>比较 FP16 / Q8_0 / Q4_K_M 的 slot F1、handoff F1、ECE、内存、p95 latency。</li>
-<li>重点检查低频槽位：金额、时限、订单号、适用条件。</li>
-<li>3B 只作为生成组件；决策层如果换成小模型，量化影响另测。</li>
+<li>Qwen2.5-3B-Instruct；llama.cpp；FP16 / Q8_0 / Q4_K_M 同 runtime 对比。</li>
+<li>指标：slot F1、handoff F1、ECE、file size、peak RSS/VRAM、p95 latency。</li>
+<li>协议：同设备 / 测试集 / prompt / decoding；warm-up 后 ≥5 runs，median/IQR。</li>
+<li>16GB CPU 可跑 3B Q4；7B Q4 仅 8GB+ 显存作为上限对照。</li>
 </ul>
-<p><strong>协议：</strong>warm-up 后 ≥5 runs，report median / IQR；保存 raw log。</p>`,
+<p><strong>重点：</strong>看量化是否让低频槽位（金额、时限、订单号、适用条件）与转人工决策变差。</p>`,
     code: `{
   "model": "Qwen2.5-3B-Instruct",
   "quant": "Q4_K_M",
@@ -270,15 +262,15 @@ turn_error = ${Number.isFinite(delta) ? delta : '—'}${delta < 0 ? '（提前�
   },
   {
     id: 'step-8',
-    title: '评估：按决策事件算，不按句子算',
-    description: `<h1>8. 评估与实验</h1>
+    title: '评估与实验',
+    description: `<h1>评估与实验</h1>
 <ul>
-<li><strong>Ablation：</strong>单句 vs +history+state；rule vs small encoder vs 3B prompt；FP16/Q8/Q4；τ sweep。</li>
-<li><strong>指标：</strong>slot F1、correction success、handoff P/R/F1、turn error、ECE/Brier、risk-coverage、task success、p95 latency。</li>
-<li><strong>统计：</strong>paired comparison；McNemar / bootstrap CI；用户测试 10–15 人，report mean±SD。</li>
-<li><strong>复现：</strong>固定测试集、prompt、decoding params；保存 raw decision log。</li>
+<li>Ablation：单句 vs +history+state；rule vs small encoder vs 3B prompt；FP16/Q8/Q4；τ sweep。</li>
+<li>指标：slot F1、correction success、handoff P/R/F1、turn error、ECE/Brier、risk-coverage、task success、p95 latency。</li>
+<li>统计：paired comparison；McNemar / bootstrap CI；用户测试 10–15 人，mean±SD。</li>
+<li>固定 KB version、test set、prompt、decoding；保存 raw decision log。</li>
 </ul>
-<p><strong>风险：</strong>只报 accuracy 不报少数类/校准/轮次误差，评审必问。</p>`,
+<p><strong>主要风险：</strong>标签歧义、handoff 类别不平衡；用双人标注 + 分类型报告缓解。</p>`,
     code: `{
   "slot_f1": 0.84,
   "correction_success": 0.80,
@@ -308,17 +300,15 @@ turn_error = ${Number.isFinite(delta) ? delta : '—'}${delta < 0 ? '（提前�
   },
   {
     id: 'step-9',
-    title: '工程落地：代码拥有 loop，模型只做决策',
-    description: `<h1>9. 工程落地与边界</h1>
+    title: '工程落地',
+    description: `<h1>工程落地</h1>
 <ul>
-<li><strong>服务：</strong>FastAPI + SQLite；决策接口输入 dialogue/state，输出 state_delta/next_action/confidence。</li>
-<li><strong>状态机：</strong>代码校验 schema、更新 state、执行检索/订单/转人工；模型不能直接调工具。</li>
-<li><strong>3B：</strong>可选，仅用于抽取/解释/组织回答；决策层默认 small encoder 或规则。</li>
-<li><strong>日志：</strong>JSONL 保存每轮 state、decision、latency、confidence；用于校准与复现。</li>
+<li>FastAPI + SQLite；决策接口输入 dialogue/state，输出 state_delta/next_action/confidence。</li>
+<li>状态机：schema 校验、状态合并、检索/订单/转人工、动作白名单。</li>
+<li>日志：JSONL 记录 state、decision、latency、confidence；用于校准与复现。</li>
+<li>单机本地运行；mock order API；无需真实企业系统。</li>
 </ul>
-<p><strong>不要：</strong>让 LLM 自由决定 handoff、自动发送、修改订单、处理真实用户数据。</p>
-<p><strong>论文边界：</strong>数据为 public + synthetic / mock；无真实企业部署；external validity 有限。这一点要在论文里明确写，不要包装成真实生产系统。</p>
-<p><strong>最小闭环：</strong>dialogue → state_delta → next_action → 代码执行 → 记录 → 下一轮。</p>`,
+<p><strong>边界：</strong>public + synthetic/mock；无真实企业部署；external validity 有限；论文里明确写。</p>`,
     code: `{
   "service": "FastAPI",
   "db": "SQLite",
@@ -336,6 +326,53 @@ turn_error = ${Number.isFinite(delta) ? delta : '—'}${delta < 0 ? '（提前�
           <dt>actions owner</dt><dd>${esc(d.actions_owner)}</dd>
         </dl>
         <div class="pv-note">模型输出 decision，代码拥有 loop。</div>`;
+    },
+  },
+
+  {
+    id: 'step-10',
+    title: '答辩速查',
+    description: `<h1>答辩速查</h1>
+<p><strong>30 秒：</strong>3B + 无真实数据做不了全自动客服；收缩到售后对话决策层：输入 dialogue + state，输出 state_delta + next_action + confidence；代码负责检索、工具和转人工。核心是多轮状态追踪与转人工时机。</p>
+<p><strong>3 分钟：</strong></p>
+<ul>
+<li><strong>价值：</strong>客服失败在高成本环节是状态丢失、错误承诺、转人工时机；决策层直接对应，可评测、可替换模型。</li>
+<li><strong>思路：</strong>typed decision；state delta 只含变化；next_action 单标签；confidence 校准；代码拥有 loop。</li>
+<li><strong>可行性：</strong>public + synthetic + 双人标注；rules / small encoder 为主，3B 可选；单机 16GB；评测闭环可复现。</li>
+<li><strong>实验：</strong>rules vs small encoder vs 3B prompt vs Jev-like；FP16/Q8/Q4；threshold sweep；slot F1 / handoff F1 / turn error / ECE。</li>
+<li><strong>边界：</strong>synthetic/mock；无真实企业部署；UI 是展示层，不作为研究变量。</li>
+</ul>
+<p><strong>导师可能追问：</strong></p>
+<ul>
+<li><strong>为什么不做全自动客服？</strong>3B 全链路不可靠；无真实数据无法验证；决策层可闭环、可替换模型。</li>
+<li><strong>没有真实数据怎么证明有效？</strong>不声称生产效果；在定义清楚的合成 benchmark 上验证；external validity 有限，论文明确写。</li>
+<li><strong>原开题四问还成立吗？</strong>Q1 状态/意图；Q2 回答/追问/拒答决策；Q3 量化对决策质量影响；Q4 转人工与状态移交。</li>
+<li><strong>3B 不行怎么办？</strong>决策层默认 rules / small encoder；3B 只做抽取/解释/生成；3B 差就换，系统不崩。</li>
+<li><strong>为什么不做微调/租 GPU？</strong>数据量不足、收益不确定；先做规则/小模型 baseline；大模型只作 upper bound / teacher。</li>
+<li><strong>转人工标签怎么定义？</strong>显式要求 / 连续失败 / 低置信度 / anger / 高风险；人工标 gold turn；报告提前/延迟；参考 GT-T。</li>
+<li><strong>状态 schema 怎么来？</strong>从业务 slot 和错误分析迭代；测试集冻结；未见 slot 走 clarify。</li>
+<li><strong>量化怎么比？</strong>同 runtime / 测试集 / prompt / decoding；FP16/Q8/Q4；看 slot F1、handoff F1、ECE、内存、p95；≥5 runs。</li>
+<li><strong>创新点？</strong>typed decision 建模；状态追踪与转人工联合评估；量化对决策质量影响；Jev-like vs 3B prompt。</li>
+<li><strong>交互界面呢？</strong>展示层；后端输出 state/decision 可被任意 UI 消费；如果要求，保留最小 demo，但不作为核心贡献。</li>
+<li><strong>与 Jev 区别？</strong>Jev 是通用 typed decision model；本课题是领域 state schema + handoff policy + 本地小模型/规则；Jev API 只作上界/baseline。</li>
+<li><strong>交付什么？</strong>state/action schema、合成数据集、决策服务 API、评测 harness、对照实验、论文；不承诺生产系统。</li>
+</ul>
+<p><strong>不要说：</strong>“全自动”“生产级”“真实企业验证”“3B 能解决所有问题”。</p>`,
+    code: `{
+  "scope": "dialogue_decision",
+  "core": ["state_tracking", "handoff_decision"],
+  "data": "public + synthetic",
+  "decision_model": "rules / small encoder / 3B baseline",
+  "claim": "benchmark performance, not production deployment"
+}`,
+    render(d) {
+      return `<h1>答辩边界</h1>
+        <dl class="pv-kv">
+          <dt>scope</dt><dd>${esc(d.scope)}</dd>
+          <dt>core</dt><dd>${(d.core || []).map((x) => `<span class="pv-chip blue">${esc(x)}</span>`).join('')}</dd>
+          <dt>data</dt><dd>${esc(d.data)}</dd>
+          <dt>claim</dt><dd>${esc(d.claim)}</dd>
+        </dl>`;
     },
   },
 ];
