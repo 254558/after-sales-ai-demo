@@ -17,6 +17,7 @@ export default function TutorialApp() {
   const [menuOpen, setMenuOpen] = useState(false)
   const instructionRef = useRef<HTMLElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const editorRef = useRef<HTMLTextAreaElement>(null)
 
   const step = STEPS[current]
   const interactive = INTERACTIVE_IDS.has(step.id)
@@ -51,6 +52,14 @@ export default function TutorialApp() {
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
+
+  useEffect(() => {
+    const el = editorRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    const max = Math.round(window.innerHeight * 0.45)
+    el.style.height = `${Math.min(el.scrollHeight, max)}px`
+  }, [code, current])
 
   useEffect(() => {
     if (!menuOpen) return
@@ -109,14 +118,6 @@ export default function TutorialApp() {
 
           <article className="doc" dangerouslySetInnerHTML={{ __html: step.description }} />
 
-          {interactive && (
-            <div className="hint-area">
-              <button type="button" className="show-btn" onClick={() => setCode(step.code)}>
-                重置示例数据
-              </button>
-            </div>
-          )}
-
           <footer className="instruction-footer">
             <button type="button" className="nav-link" disabled={current === 0} onClick={() => go(current - 1)}>
               ← 上一步
@@ -134,12 +135,12 @@ export default function TutorialApp() {
               <span className="file-tab">system.json</span>
               <span className="diff-stats">{parsed.error ? 'JSON 格式错误' : '已同步'}</span>
             </div>
-            <div className="lang-switch"><button className="active" type="button">中文</button></div>
           </div>
 
           <div className="editor-wrap">
             <textarea
               id="editor"
+              ref={editorRef}
               spellCheck={false}
               aria-label="可编辑的系统数据"
               value={code}
