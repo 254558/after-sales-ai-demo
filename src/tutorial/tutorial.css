@@ -108,3 +108,24 @@
       .editor-wrap { flex-basis: 46%; }
       .preview { flex-basis: 54%; }
     }
+
+
+/* Steps that are explanation-only: no right workbench */
+.tutorial-layout--single {
+  justify-content: center;
+}
+.tutorial-layout--single .instruction--solo {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  border-right: 0;
+  padding-left: 24px;
+  padding-right: 24px;
+}
+@media (max-width: 900px) {
+  .tutorial-layout--single .instruction--solo {
+    max-width: none;
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+}

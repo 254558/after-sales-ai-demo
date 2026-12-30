@@ -5,22 +5,16 @@ export const STEPS = [
       {
         id: 'step-1',
         title: '先定技术路线：这个系统由哪几层组成？',
-        description: `
-          <h1>第 1 步：先定技术路线</h1>
-          <h2>你会遇到什么问题</h2>
-          <p>很容易把它想成“接一个模型 API，做个聊天框”。但开题报告要的是：<strong>本地部署、多轮对话、知识检索、转人工、可评测</strong>。这些不是一个大模型能自动完成的。</p>
-          <h2>用什么技术解决</h2>
-          <ul>
-            <li><strong>模型层</strong>：开源指令模型 + 量化，本地 llama.cpp 推理</li>
-            <li><strong>知识层</strong>：售后条款知识库 + RAG 检索 + 引用</li>
-            <li><strong>对话层</strong>：意图识别、情感分析、对话状态、查询改写</li>
-            <li><strong>业务层</strong>：只读订单接口、拒答、转人工</li>
-            <li><strong>接口层</strong>：FastAPI 提供 REST / SSE / WebSocket，供客户端调用</li>
-          </ul>
-          <h2>怎么验证</h2>
-          <p>每一层都要有对应指标：意图 F1、回答准确率、Recall@5、多轮一致性、首字时延/内存、SUS/任务完成率。</p>
-          <blockquote><p><strong>常见坑：</strong>先做外围功能，最后才发现没有评测数据、没有知识库、没有状态管理，做不完。</p></blockquote>
-        `,
+        description: `<h1>1. 技术路线</h1>
+<p><strong>约束：</strong>2 个月、16GB 本地、无真实数据、要可评测。</p>
+<ul>
+<li><strong>模型：</strong>Qwen2.5-3B-Instruct + llama.cpp GGUF Q4_K_M；7B 仅 8GB+ 显存再试。</li>
+<li><strong>后端：</strong>FastAPI + SQLite；FAISS/Chroma + BM25 + bge-reranker。</li>
+<li><strong>对话：</strong>一次 LLM 结构化输出意图/情感/槽位；状态 JSON；查询改写。</li>
+<li><strong>业务：</strong>只读模拟订单接口；证据不足拒答；规则触发转人工。</li>
+</ul>
+<p><strong>验证：</strong>意图 F1、回答准确率、Recall@5、多轮一致性、首字时延/内存、SUS。</p>
+<blockquote><p><strong>不要：</strong>多 Agent、全量微调、真实用户数据；先做闭环再优化。</p></blockquote>`,
         code: `{
   "deploy": "本地/边缘设备",
   "model": "Qwen2.5-3B-Instruct",
@@ -61,21 +55,16 @@ export const STEPS = [
       {
         id: 'step-2',
         title: '数据与知识库：没有评测集，后面都测不了',
-        description: `
-          <h1>第 2 步：数据与知识库</h1>
-          <h2>你会遇到什么问题</h2>
-          <p>模型选好了，但你拿什么测？知识库里的条款怎么保证可追溯？如果只有几十条随手写的问答，评测结果没有说服力。</p>
-          <h2>用什么技术解决</h2>
-          <ul>
-            <li>公开商品说明、售后规则、FAQ + 参照业务流程编写模拟工单/多轮对话</li>
-            <li>条款按<strong>商品类别、业务类型、生效日期</strong>切分，保留来源和版本</li>
-            <li>对话按会话划分开发集/测试集，避免同一段对话的改写泄漏到两边</li>
-            <li>双人标注意图、情感、适用条款、参考答案；分歧讨论后定稿</li>
-          </ul>
-          <h2>怎么验证</h2>
-          <p>看数据规模和标注一致性。本科毕设建议至少：知识库 200 条、意图 8 类、对话 150 段、测试 500 轮。</p>
-          <blockquote><p><strong>常见坑：</strong>知识库只写“大概规定”，没有条款编号和版本，后面回答引用、拒答、复现实验都会很难。</p></blockquote>
-        `,
+        description: `<h1>2. 数据与评测集</h1>
+<p>没有评测集，后面所有技术选择都不可验证。</p>
+<ul>
+<li>公开商品说明/售后规则/FAQ + 模拟工单/对话；不碰真实用户数据。</li>
+<li>条款按 <code>product_category / business_type / effective_date</code> 切分，保留 <code>source / version</code>。</li>
+<li>最低规模：200 条款、8 意图、4 情绪、150 段对话、500 轮测试。</li>
+<li>按会话划分 train/test；双人标注，报告 Kappa。</li>
+</ul>
+<p><strong>验证：</strong>数据规模 + 标注一致性；测试集不泄漏。</p>
+<blockquote><p><strong>坑：</strong>只写“7 天无理由”没有条款号/版本，后面引用和拒答无法复现。</p></blockquote>`,
         code: `{
   "kb_clauses": 200,
   "intent_classes": 8,
@@ -106,21 +95,16 @@ export const STEPS = [
       {
         id: 'step-3',
         title: '多轮意图识别：用户说“那运费呢”怎么办？',
-        description: `
-          <h1>第 3 步：多轮意图识别</h1>
-          <h2>你会遇到什么问题</h2>
-          <p>用户第一轮说“空调外包装破了能退吗”，第二轮只说“那运费谁出？”。如果只拿第二句话做意图识别，系统不知道“那”指什么，也不知道是退货运费。</p>
-          <h2>用什么技术解决</h2>
-          <ul>
-            <li>维护一个 JSON <strong>对话状态</strong>：商品、订单、业务类型、原因、物流状态、情绪</li>
-            <li>把“当前问句 + 最近 N 轮 + 状态”一起送进 LLM，输出结构化意图</li>
-            <li>用户更正时<strong>覆盖旧值</strong>；多商品订单指代不明时先追问确认</li>
-            <li>把简短的追问改写成完整查询，再去做检索</li>
-          </ul>
-          <h2>怎么验证</h2>
-          <p>对比“只用当前问句”和“当前问句 + 历史 + 状态”的意图准确率、宏平均 F1、槽位准确率、多轮一致性。</p>
-          <blockquote><p><strong>常见坑：</strong>把全部聊天记录原样拼进 prompt，越聊越长、越聊越慢；状态应该只保留已确认事实。</p></blockquote>
-        `,
+        description: `<h1>3. 多轮意图与状态</h1>
+<p><strong>问题：</strong>“那运费谁出？”脱离上文无法分类。</p>
+<ul>
+<li>状态只存已确认事实：product / order / issue / reason / status / sentiment / pending。</li>
+<li>一次 LLM 调用输出 intent + sentiment + slots；不做多模型。</li>
+<li>用户更正覆盖旧值；多商品指代不明先澄清。</li>
+<li>当前句 + 最近 4 轮 + 状态 → 意图；追问改写成完整 query。</li>
+</ul>
+<p><strong>验证：</strong>单句 vs +历史+状态；意图 macro-F1、槽位准确率、多轮一致性。</p>
+<blockquote><p><strong>坑：</strong>把全部历史塞 prompt；状态应精简。</p></blockquote>`,
         code: `{
   "use_state": true,
   "window_turns": 4,
@@ -152,21 +136,14 @@ ${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状�
       {
         id: 'step-4',
         title: '回答准确性：RAG、引用和拒答',
-        description: `
-          <h1>第 4 步：回答准确性</h1>
-          <h2>你会遇到什么问题</h2>
-          <p>模型不知道你公司的售后条款。直接问它，它可能编一个“7 天无理由”“运费商家出”。把整本手册塞进 prompt，又会超上下文、变慢、抓不住重点。</p>
-          <h2>用什么技术解决</h2>
-          <ul>
-            <li>知识库按条款切分，带商品类别/业务类型/生效日期元数据</li>
-            <li><strong>BM25 + 向量</strong>混合召回，再用 reranker 重排，取 top 3–5</li>
-            <li>回答必须带条款编号；回答里的金额、时限、条件要和条款一致</li>
-            <li>检索不到、条款冲突或超出范围时：追问、拒答或转人工</li>
-          </ul>
-          <h2>怎么验证</h2>
-          <p>对比“关闭 RAG vs 开启 RAG”的回答准确率；统计 Recall@5、引用一致率、无依据回答率。</p>
-          <blockquote><p><strong>常见坑：</strong>只测“回答像不像”；不测检索是否召回了正确条款。回答错了，可能不是模型问题，而是检索没找到。</p></blockquote>
-        `,
+        description: `<h1>4. RAG / 引用 / 拒答</h1>
+<ul>
+<li>条款切分 + metadata；BM25 + 向量 hybrid；bge-reranker top 3–5。</li>
+<li>回答强制带条款号；金额/时限/条件与条款逐项核对。</li>
+<li>检索分 &lt; threshold、条款冲突、超范围 → 追问/拒答/转人工。</li>
+</ul>
+<p><strong>验证：</strong>RAG on/off；Recall@5、引用一致率、无依据回答率。</p>
+<blockquote><p><strong>坑：</strong>只测回答像不像；不测检索是否召回了正确条款。</p></blockquote>`,
         code: `{
   "retrieval": "hybrid",
   "top_k": 3,
@@ -203,21 +180,14 @@ ${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状�
       {
         id: 'step-5',
         title: '业务事实：订单信息必须查接口，不能编',
-        description: `
-          <h1>第 5 步：工具调用</h1>
-          <h2>你会遇到什么问题</h2>
-          <p>“这单签收了吗？”“物流到哪了？”这些是实时事实，模型训练数据里没有，也不能猜。让模型“根据订单号编一个签收时间”是事故。</p>
-          <h2>用什么技术解决</h2>
-          <ul>
-            <li>用 function calling / 结构化输出让模型决定调用 <code>order_lookup</code></li>
-            <li>接口只读，返回模拟订单数据；真实项目里做脱敏和权限控制</li>
-            <li>接口结果写回对话状态，再交给模型组织回答</li>
-            <li>接口失败或订单不存在：追问订单号或转人工，不编造</li>
-          </ul>
-          <h2>怎么验证</h2>
-          <p>构造订单存在/不存在/接口超时三类测试；检查回答中的状态、时间是否与接口一致。</p>
-          <blockquote><p><strong>常见坑：</strong>把订单接口做成“模型自己填参数但后端不校验”。模型可能传错订单号或把别的用户订单查出来。</p></blockquote>
-        `,
+        description: `<h1>5. 工具调用</h1>
+<ul>
+<li>function calling / JSON schema 决定是否调 <code>order_lookup</code>。</li>
+<li>接口只读、模拟数据；结果写回状态，再生成回答。</li>
+<li>订单不存在/超时 → 追问或转人工，不编造。</li>
+</ul>
+<p><strong>验证：</strong>存在/不存在/超时三类用例；回答中的状态、时间与接口一致。</p>
+<blockquote><p><strong>坑：</strong>模型传错 order_id 不做后端校验。</p></blockquote>`,
         code: `{
   "tool": "order_lookup",
   "mode": "function_calling",
@@ -251,21 +221,15 @@ ${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状�
       {
         id: 'step-6',
         title: '本地部署：模型太大跑不动，怎么压缩？',
-        description: `
-          <h1>第 6 步：轻量化与量化</h1>
-          <h2>你会遇到什么问题</h2>
-          <p>7B 模型 FP16 约十几 GB，普通 16GB 内存笔记本或边缘设备跑不动、首字要等很久。但压缩太狠，模型又会把金额、时限、退货条件答错。</p>
-          <h2>用什么技术解决</h2>
-          <ul>
-            <li>优先选 <strong>Qwen2.5-3B-Instruct</strong>；有 8GB 显存再试 7B</li>
-            <li>用 <strong>llama.cpp + GGUF</strong>，比较 FP16 / Q8_0 / Q4_K_M</li>
-            <li>同一设备、同一测试集、同一参数下测：文件大小、峰值内存、首字时延、业务准确率</li>
-            <li>蒸馏/剪枝作为扩展对比，不要 2 个月里全做</li>
-          </ul>
-          <h2>怎么验证</h2>
-          <p>重点不是“通用准确率”，而是金额、时限、办理条件这些业务条件是否被量化误差破坏。</p>
-          <blockquote><p><strong>常见坑：</strong>用 HuggingFace FP16 和 llama.cpp Q4 比速度——runtime 不同，快慢不完全是量化造成的。</p></blockquote>
-        `,
+        description: `<h1>6. 量化与本地部署</h1>
+<p><strong>约束：</strong>16GB 内存/CPU；FP16 7B 跑不动；4-bit 可能损失业务精度。</p>
+<ul>
+<li>Qwen2.5-3B-Instruct；llama.cpp；FP16 / Q8_0 / Q4_K_M 同 runtime 对比。</li>
+<li>测：文件、峰值内存、首字时延、业务准确率（金额/时限/条件）。</li>
+<li>蒸馏/剪枝只做扩展；不占主线。</li>
+</ul>
+<p><strong>验证：</strong>同设备同测试集同参数，预热后 ≥5 次，中位数/IQR。</p>
+<blockquote><p><strong>坑：</strong>HF FP16 与 llama.cpp Q4 比速度，变量不止量化。</p></blockquote>`,
         code: `{
   "model": "Qwen2.5-3B-Instruct",
   "runtime": "llama.cpp",
@@ -297,21 +261,14 @@ ${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状�
       {
         id: 'step-7',
         title: '人机协同：什么时候转人工，怎么交接？',
-        description: `
-          <h1>第 7 步：转人工与协同</h1>
-          <h2>你会遇到什么问题</h2>
-          <p>机器人不可能解决所有问题。更麻烦的是：转人工时用户要把前面说过的话再说一遍，人工客服也不知道机器人查到了什么。</p>
-          <h2>用什么技术解决</h2>
-          <ul>
-            <li>转人工触发规则：用户明确要求、连续失败、低置信度、负面情绪、高风险投诉</li>
-            <li>转接时生成<strong>会话摘要</strong>：用户诉求、已确认事实、适用条款、待办事项</li>
-            <li>WebSocket 建会话；人工接管后机器人停止自动回复</li>
-            <li>后端在接管时返回摘要、原始消息、已核实信息和知识依据，供人工接管流程使用</li>
-          </ul>
-          <h2>怎么验证</h2>
-          <p>统计转人工精确率/召回率、提前/延迟轮数、用户重复说明次数、接管处理时长。</p>
-          <blockquote><p><strong>常见坑：</strong>只做一个“转人工”按钮，却没把状态传过去。用户还是得从头说一遍，等于没协同。</p></blockquote>
-        `,
+        description: `<h1>7. 转人工</h1>
+<ul>
+<li>触发：用户要求 / 连续失败 ≥2 / 置信度 &lt;0.5 / angry / 高风险投诉。</li>
+<li>转接传摘要：诉求、已确认事实、适用条款、待办。</li>
+<li>WebSocket 接管；接管后机器人停答。</li>
+</ul>
+<p><strong>验证：</strong>转人工 P/R/F1、提前/延迟轮数、重复说明次数、接管时长。</p>
+<blockquote><p><strong>坑：</strong>只有按钮，不传状态，用户从头再说。</p></blockquote>`,
         code: `{
   "user_requested_human": true,
   "confidence": 0.93,
@@ -340,21 +297,14 @@ ${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状�
       {
         id: 'step-8',
         title: '评测与实验：怎么证明你的系统有效？',
-        description: `
-          <h1>第 8 步：评测与实验设计</h1>
-          <h2>你会遇到什么问题</h2>
-          <p>答辩时不能只说“我跑通了、感觉还行”。需要可复现的测试集、对照实验和明确指标，才能证明每个技术选择是有用的。</p>
-          <h2>用什么技术解决</h2>
-          <ul>
-            <li>独立测试集，按会话划分，避免改写泄漏</li>
-            <li>对照实验：无 RAG vs RAG；单句 vs 状态+历史；FP16 vs Q8 vs Q4；有摘要 vs 无摘要</li>
-            <li>指标：意图 F1、回答准确率、Recall@5、多轮一致性、首字时延/内存</li>
-            <li>用户测试 10–15 人：任务完成率、SUS、满意度</li>
-          </ul>
-          <h2>怎么验证</h2>
-          <p>把每个指标写进实验表，标明测试集、参数、重复次数；没有达到目标就分析原因。</p>
-          <blockquote><p><strong>常见坑：</strong>只报一个“准确率 90%”，不说测试集多大、怎么标注、和谁对比。评审一定会问。</p></blockquote>
-        `,
+        description: `<h1>8. 评测与实验</h1>
+<ul>
+<li>对照：无 RAG vs RAG；单句 vs +状态；FP16/Q8/Q4；有/无摘要。</li>
+<li>指标：意图 F1、回答准确率、Recall@5、多轮一致性、首字时延/内存、SUS、任务完成率。</li>
+<li>用户测试 10–15 人；mean±SD；配对比较用 McNemar / bootstrap。</li>
+</ul>
+<p><strong>验证：</strong>测试集独立、参数固定、结果可复现。</p>
+<blockquote><p><strong>坑：</strong>只报一个总准确率，不写测试集规模/标注/基线。</p></blockquote>`,
         code: `{
   "intent_f1": 0.80,
   "answer_accuracy": 0.80,
@@ -394,21 +344,13 @@ ${useState ? '当前问句 + 最近 ' + esc(d.window_turns ?? 4) + ' 轮 + 状�
       {
         id: 'step-9',
         title: '后端技术栈与避坑：2 个月到底做什么',
-        description: `
-          <h1>第 9 步：后端技术栈与避坑</h1>
-          <h2>你会遇到什么问题</h2>
-          <p>技术栈选太多、框架太重、上来就微调 7B 或做多 Agent，2 个月根本做不完。最后只能交一个漂亮壳子，没有实验。</p>
-          <h2>用什么技术解决</h2>
-          <ul>
-            <li>接口：<strong>FastAPI</strong> 提供 REST / SSE / WebSocket；本地单机部署</li>
-            <li>存储：<strong>SQLite</strong> 存会话/状态；<strong>FAISS/Chroma</strong> 存向量；检索 BM25 + 向量 + 重排</li>
-            <li>模型：<strong>Qwen2.5-3B-Instruct + llama.cpp + GGUF Q4_K_M</strong></li>
-            <li>先跑通闭环，再补量化对比和用户测试；蒸馏/剪枝只做扩展</li>
-          </ul>
-          <h2>怎么验证</h2>
-          <p>按周交付：第 1 周数据/评测集，第 2 周模型基线，第 3–4 周 RAG/状态，第 5 周转人工，第 6 周接口联调，第 7 周量化实验，第 8 周用户测试，第 9 周论文。</p>
-          <blockquote><p><strong>不要做：</strong>多 Agent 框架、从零预训练、全量微调 7B、真实用户数据、只做演示不做评测。</p></blockquote>
-        `,
+        description: `<h1>9. 后端技术栈与排期</h1>
+<ul>
+<li>FastAPI + SQLite；FAISS/Chroma；bge-small-zh + bge-reranker；llama.cpp。</li>
+<li>单机本地运行；订单接口 mock；日志 JSONL 记录每轮状态/检索/时延/内存。</li>
+<li>9 周：数据 1、基线 2、RAG/状态 3–4、转人工 5、联调 6、量化 7、用户测试 8、论文 9。</li>
+</ul>
+<blockquote><p><strong>不要：</strong>多 Agent、全量微调、真实用户数据、只做演示不做评测。</p></blockquote>`,
         code: `{
   "api": "FastAPI REST / SSE / WebSocket",
   "backend": "Python 3.11",
