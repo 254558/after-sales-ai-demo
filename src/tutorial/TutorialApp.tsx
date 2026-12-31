@@ -5,10 +5,9 @@ import './tutorial.css'
 const INTERACTIVE_IDS = new Set(['step-4', 'step-5', 'step-6', 'step-7', 'step-8'])
 
 function parseHash(): number {
-  const m = window.location.hash.match(/^#step-(\d+)$/)
-  if (!m) return 0
-  const i = Number(m[1]) - 1
-  return i >= 0 && i < STEPS.length ? i : 0
+  const id = window.location.hash.replace(/^#/, '')
+  const i = STEPS.findIndex((step) => step.id === id)
+  return i >= 0 ? i : 0
 }
 
 export default function TutorialApp() {
@@ -91,7 +90,7 @@ export default function TutorialApp() {
                 onClick={() => setMenuOpen((open) => !open)}
               >
                 <span>步骤</span>
-                <span className="step-menu-count">{current + 1} / {STEPS.length}</span>
+                <span className="step-menu-count">{current} / {STEPS.length - 1}</span>
                 <svg className="step-menu-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
@@ -106,7 +105,7 @@ export default function TutorialApp() {
                         className={`step-menu-item ${index === current ? 'active' : ''}`}
                         onClick={() => { setMenuOpen(false); go(index) }}
                       >
-                        <span className="step-menu-number">{index + 1}</span>
+                        <span className="step-menu-number">{index}</span>
                         <span>{item.title}</span>
                       </button>
                     </li>
